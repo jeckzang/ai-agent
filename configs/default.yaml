@@ -1,0 +1,29 @@
+# AI Agent Default Configuration
+
+llm:
+  default_provider: ollama
+  providers:
+    ollama:
+      base_url: "http://localhost:11434"
+      model: "qwen2.5:14b"
+      temperature: 0.7
+      max_tokens: 4096
+      api_key: ""
+
+docker:
+  image: "ubuntu:22.04"
+  workdir: "/workspace"
+  host_mount: ""
+  network: "none"
+  memory: "512m"
+  cpu: "1.0"
+  command_timeout: 60
+  output_max_size: 10240
+
+agent:
+  max_steps: 20
+  max_step_iters: 10
+  max_replans: 3
+
+storage:
+  db_path: "~/.ai-agent/data.db"

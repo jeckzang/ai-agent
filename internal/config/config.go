@@ -1,0 +1,135 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/spf13/viper"
+)
+
+// Config is the top-level configuration struct.
+type Config struct {
+	LLM     LLMConfig     `mapstructure:"llm"`
+	Docker  DockerConfig  `mapstructure:"docker"`
+	Agent   AgentConfig   `mapstructure:"agent"`
+	Storage StorageConfig `mapstructure:"storage"`
+}
+
+// LLMConfig holds LLM provider settings.
+type LLMConfig struct {
+	DefaultProvider string                    `mapstructure:"default_provider"`
+	Providers       map[string]ProviderConfig `mapstructure:"providers"`
+}
+
+// ProviderConfig holds settings for a single LLM provider.
+type ProviderConfig struct {
+	BaseURL     string  `mapstructure:"base_url"`
+	Model       string  `mapstructure:"model"`
+	Temperature float64 `mapstructure:"temperature"`
+	MaxTokens   int     `mapstructure:"max_tokens"`
+	APIKey      string  `mapstructure:"api_key"`
+}
+
+// DockerConfig holds Docker sandbox settings.
+type DockerConfig struct {
+	Image          string `mapstructure:"image"`
+	Workdir        string `mapstructure:"workdir"`
+	HostMount      string `mapstructure:"host_mount"`
+	Network        string `mapstructure:"network"`
+	Memory         string `mapstructure:"memory"`
+	CPU            string `mapstructure:"cpu"`
+	CommandTimeout int    `mapstructure:"command_timeout"`
+	OutputMaxSize  int    `mapstructure:"output_max_size"`
+}
+
+// AgentConfig holds agent behavior settings.
+type AgentConfig struct {
+	MaxSteps     int `mapstructure:"max_steps"`
+	MaxStepIters int `mapstructure:"max_step_iters"`
+	MaxReplans   int `mapstructure:"max_replans"`
+}
+
+// StorageConfig holds storage settings.
+type StorageConfig struct {
+	DBPath string `mapstructure:"db_path"`
+}
+
+// Load reads configuration from files and environment, returning the parsed Config.
+func Load() (*Config, error) {
+	v := viper.New()
+	v.SetConfigName("config")
+	v.SetConfigType("yaml")
+
+	// Search paths: ~/.ai-agent/ and ./configs/
+	home, err := os.UserHomeDir()
+	if err == nil {
+		v.AddConfigPath(filepath.Join(home, ".ai-agent"))
+	}
+	v.AddConfigPath("./configs")
+
+	setDefaults(v)
+
+	// Read config file (ignore "not found" errors)
+	if err := v.ReadInConfig(); err != nil {
+		if _, ok := err.(viper.ConfigFileNotFoundError); !ok {
+			return nil, fmt.Errorf("reading config: %w", err)
+		}
+	}
+
+	var cfg Config
+	if err := v.Unmarshal(&cfg); err != nil {
+		return nil, fmt.Errorf("parsing config: %w", err)
+	}
+
+	// Expand ~ in DBPath
+	cfg.Storage.DBPath = expandHome(cfg.Storage.DBPath)
+
+	return &cfg, nil
+}
+
+// setDefaults sets all default configuration values.
+func setDefaults(v *viper.Viper) {
+	// LLM defaults (Ollama)
+	v.SetDefault("llm.default_provider", "ollama")
+	v.SetDefault("llm.providers", map[string]interface{}{
+		"ollama": map[string]interface{}{
+			"base_url":    "http://localhost:11434",
+			"model":       "qwen2.5:14b",
+			"temperature": 0.7,
+			"max_tokens":  4096,
+			"api_key":     "",
+		},
+	})
+
+	// Docker defaults
+	v.SetDefault("docker.image", "ubuntu:22.04")
+	v.SetDefault("docker.workdir", "/workspace")
+	v.SetDefault("docker.host_mount", "")
+	v.SetDefault("docker.network", "none")
+	v.SetDefault("docker.memory", "512m")
+	v.SetDefault("docker.cpu", "1.0")
+	v.SetDefault("docker.command_timeout", 60)
+	v.SetDefault("docker.output_max_size", 10240)
+
+	// Agent defaults
+	v.SetDefault("agent.max_steps", 20)
+	v.SetDefault("agent.max_step_iters", 10)
+	v.SetDefault("agent.max_replans", 3)
+
+	// Storage defaults
+	v.SetDefault("storage.db_path", "~/.ai-agent/data.db")
+}
+
+// expandHome replaces a leading ~ with the user's home directory.
+func expandHome(path string) string {
+	if strings.HasPrefix(path, "~/") || path == "~" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return path
+		}
+		return filepath.Join(home, path[1:])
+	}
+	return path
+}
