@@ -1,0 +1,212 @@
+package docker
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
+
+	"github.com/zhangzhen/ai-agent/internal/config"
+)
+
+// Runtime manages Docker container lifecycle for isolated command execution.
+type Runtime struct {
+	client         *client.Client
+	cfg            config.DockerConfig
+	commandTimeout time.Duration
+}
+
+// ExecResult holds the result of a command execution inside a container.
+type ExecResult struct {
+	Output   string
+	Error    string
+	ExitCode int
+}
+
+// NewRuntime creates a new Docker runtime with the given configuration.
+func NewRuntime(cfg config.DockerConfig) (*Runtime, error) {
+	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	if err != nil {
+		return nil, fmt.Errorf("creating docker client: %w", err)
+	}
+
+	timeout := time.Duration(cfg.CommandTimeout) * time.Second
+	if timeout <= 0 {
+		timeout = 60 * time.Second
+	}
+
+	return &Runtime{
+		client:         cli,
+		cfg:            cfg,
+		commandTimeout: timeout,
+	}, nil
+}
+
+// CreateContainer creates and starts a new container, returning its ID.
+func (r *Runtime) CreateContainer(ctx context.Context) (string, error) {
+	memory, err := parseMemory(r.cfg.Memory)
+	if err != nil {
+		return "", fmt.Errorf("parsing memory limit: %w", err)
+	}
+
+	containerCfg := &container.Config{
+		Image:      r.cfg.Image,
+		Cmd:        []string{"sleep", "infinity"},
+		WorkingDir: r.cfg.Workdir,
+	}
+
+	hostCfg := &container.HostConfig{
+		Resources: container.Resources{
+			Memory:   memory,
+			NanoCPUs: int64(r.cfg.CPU * 1e9),
+		},
+		NetworkMode: container.NetworkMode(r.cfg.Network),
+	}
+
+	if r.cfg.HostMount != "" {
+		bind := fmt.Sprintf("%s:%s", r.cfg.HostMount, r.cfg.Workdir)
+		hostCfg.Binds = []string{bind}
+	}
+
+	createResult, err := r.client.ContainerCreate(ctx, client.ContainerCreateOptions{
+		Config:     containerCfg,
+		HostConfig: hostCfg,
+	})
+	if err != nil {
+		return "", fmt.Errorf("creating container: %w", err)
+	}
+
+	if _, err := r.client.ContainerStart(ctx, createResult.ID, client.ContainerStartOptions{}); err != nil {
+		// Clean up the created container if start fails
+		_, _ = r.client.ContainerRemove(ctx, createResult.ID, client.ContainerRemoveOptions{Force: true})
+		return "", fmt.Errorf("starting container: %w", err)
+	}
+
+	return createResult.ID, nil
+}
+
+// Exec runs a command inside the specified container and returns the result.
+func (r *Runtime) Exec(ctx context.Context, containerID string, command string, workdir string) (*ExecResult, error) {
+	if workdir == "" {
+		workdir = r.cfg.Workdir
+	}
+
+	execCreateResult, err := r.client.ExecCreate(ctx, containerID, client.ExecCreateOptions{
+		Cmd:          []string{"sh", "-c", command},
+		WorkingDir:   workdir,
+		AttachStdout: true,
+		AttachStderr: true,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("creating exec: %w", err)
+	}
+
+	// Use timeout context for the execution
+	execCtx, cancel := context.WithTimeout(ctx, r.commandTimeout)
+	defer cancel()
+
+	attachResult, err := r.client.ExecAttach(execCtx, execCreateResult.ID, client.ExecAttachOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("attaching to exec: %w", err)
+	}
+	defer attachResult.Close()
+
+	// Read stdout and stderr using Docker stream multiplexing protocol
+	var stdout, stderr bytes.Buffer
+	_, err = demuxStream(&stdout, &stderr, attachResult.Reader)
+	if err != nil && err != io.EOF {
+		return nil, fmt.Errorf("reading exec output: %w", err)
+	}
+
+	// Inspect to get exit code
+	inspectResult, err := r.client.ExecInspect(ctx, execCreateResult.ID, client.ExecInspectOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("inspecting exec: %w", err)
+	}
+
+	output := stdout.String()
+	errOutput := stderr.String()
+
+	// Truncate if exceeding max size
+	if r.cfg.OutputMaxSize > 0 {
+		output = truncateOutput(output, r.cfg.OutputMaxSize)
+		errOutput = truncateOutput(errOutput, r.cfg.OutputMaxSize)
+	}
+
+	return &ExecResult{
+		Output:   output,
+		Error:    errOutput,
+		ExitCode: inspectResult.ExitCode,
+	}, nil
+}
+
+// DestroyContainer forcefully removes the specified container.
+func (r *Runtime) DestroyContainer(ctx context.Context, containerID string) error {
+	_, err := r.client.ContainerRemove(ctx, containerID, client.ContainerRemoveOptions{Force: true})
+	if err != nil {
+		return fmt.Errorf("removing container %s: %w", containerID, err)
+	}
+	return nil
+}
+
+// Close closes the Docker client connection.
+func (r *Runtime) Close() error {
+	return r.client.Close()
+}
+
+// truncateOutput truncates the string if it exceeds maxSize, appending a truncation notice.
+func truncateOutput(s string, maxSize int) string {
+	if len(s) <= maxSize {
+		return s
+	}
+	suffix := "...[output truncated]"
+	if maxSize <= len(suffix) {
+		return suffix[:maxSize]
+	}
+	return s[:maxSize-len(suffix)] + suffix
+}
+
+// parseMemory parses a memory string like "512m" or "1g" into bytes.
+func parseMemory(s string) (int64, error) {
+	s = strings.TrimSpace(strings.ToLower(s))
+	if s == "" {
+		return 0, fmt.Errorf("empty memory string")
+	}
+
+	// Determine the multiplier based on the suffix
+	var multiplier int64
+	var numStr string
+
+	switch {
+	case strings.HasSuffix(s, "g"):
+		multiplier = 1024 * 1024 * 1024
+		numStr = s[:len(s)-1]
+	case strings.HasSuffix(s, "m"):
+		multiplier = 1024 * 1024
+		numStr = s[:len(s)-1]
+	case strings.HasSuffix(s, "k"):
+		multiplier = 1024
+		numStr = s[:len(s)-1]
+	default:
+		// Assume bytes if no suffix
+		multiplier = 1
+		numStr = s
+	}
+
+	value, err := strconv.ParseInt(numStr, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("parsing memory value %q: %w", s, err)
+	}
+
+	if value <= 0 {
+		return 0, fmt.Errorf("memory value must be positive, got %d", value)
+	}
+
+	return value * multiplier, nil
+}
