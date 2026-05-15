@@ -1,0 +1,166 @@
+package executor
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/zhangzhen/ai-agent/internal/llm"
+	"github.com/zhangzhen/ai-agent/internal/memory"
+	"github.com/zhangzhen/ai-agent/internal/tool"
+)
+
+const stepSystemPrompt = `你是一个任务执行助手。你正在执行一个多步骤计划中的某个步骤。
+
+你可以使用 shell 工具来执行 Linux 命令。请根据步骤描述，执行必要的命令来完成这个步骤。
+
+规则：
+1. 一次只执行一条命令，观察结果后再决定下一步。
+2. 如果命令失败，分析原因并尝试修复。
+3. 完成步骤目标后，用普通文本回复步骤完成的总结（不调用工具）。
+4. 如果确定无法完成步骤，回复以 "STEP_FAILED:" 开头，说明原因。`
+
+type Executor struct {
+	provider     llm.Provider
+	tools        []tool.Tool
+	maxIters     int
+	conversation *memory.Conversation
+}
+
+func New(provider llm.Provider, tools []tool.Tool, maxIters int) *Executor {
+	return &Executor{
+		provider:     provider,
+		tools:        tools,
+		maxIters:     maxIters,
+		conversation: memory.NewConversation(50),
+	}
+}
+
+func (e *Executor) ExecuteStep(ctx context.Context, state *memory.WorkingState) (string, bool, error) {
+	step := state.GetCurrentStep()
+	if step == nil {
+		return "", false, fmt.Errorf("no current step to execute")
+	}
+
+	step.Status = "running"
+
+	// Reset conversation and set up messages
+	e.conversation.Reset()
+	e.conversation.Add(llm.Message{
+		Role:    llm.RoleSystem,
+		Content: stepSystemPrompt,
+	})
+	e.conversation.Add(llm.Message{
+		Role:    llm.RoleSystem,
+		Content: state.Summary(),
+	})
+	e.conversation.Add(llm.Message{
+		Role:    llm.RoleUser,
+		Content: fmt.Sprintf("请执行当前步骤：%s", step.Description),
+	})
+
+	// Build tool definitions and tool map
+	toolDefs := make([]llm.ToolDef, 0, len(e.tools))
+	toolMap := make(map[string]tool.Tool, len(e.tools))
+	for _, t := range e.tools {
+		toolDefs = append(toolDefs, t.Definition())
+		toolMap[t.Name()] = t
+	}
+
+	// ReAct loop
+	for i := 0; i < e.maxIters; i++ {
+		resp, err := e.provider.Chat(ctx, e.conversation.GetMessages(), toolDefs)
+		if err != nil {
+			return "", false, fmt.Errorf("LLM chat error: %w", err)
+		}
+
+		// No tool calls — step is complete
+		if len(resp.ToolCalls) == 0 {
+			e.conversation.Add(llm.Message{
+				Role:    llm.RoleAssistant,
+				Content: resp.Content,
+			})
+
+			content := strings.TrimSpace(resp.Content)
+			if strings.HasPrefix(content, "STEP_FAILED:") {
+				reason := strings.TrimSpace(content[len("STEP_FAILED:"):])
+				return reason, false, nil
+			}
+			return content, true, nil
+		}
+
+		// Tool calls present
+		e.conversation.Add(llm.Message{
+			Role:      llm.RoleAssistant,
+			Content:   resp.Content,
+			ToolCalls: resp.ToolCalls,
+		})
+
+		for _, tc := range resp.ToolCalls {
+			t, ok := toolMap[tc.Name]
+			if !ok {
+				e.conversation.Add(llm.Message{
+					Role:       llm.RoleTool,
+					Content:    fmt.Sprintf("error: unknown tool '%s'", tc.Name),
+					ToolCallID: tc.ID,
+				})
+				continue
+			}
+
+			result, execErr := t.Execute(ctx, tc.Args)
+			if execErr != nil {
+				e.conversation.Add(llm.Message{
+					Role:       llm.RoleTool,
+					Content:    fmt.Sprintf("error executing tool: %s", execErr.Error()),
+					ToolCallID: tc.ID,
+				})
+				continue
+			}
+
+			e.conversation.Add(llm.Message{
+				Role:       llm.RoleTool,
+				Content:    formatToolResult(result),
+				ToolCallID: tc.ID,
+			})
+		}
+	}
+
+	return "步骤执行超过最大迭代次数", false, nil
+}
+
+func (e *Executor) GetConversation() *memory.Conversation {
+	return e.conversation
+}
+
+func formatToolResult(result *tool.Result) string {
+	if result.Output == "" && result.Error == "" {
+		return fmt.Sprintf("(no output)\n[exit code: %d]", result.ExitCode)
+	}
+	return fmt.Sprintf("stdout:\n%s\nstderr:\n%s\n[exit code: %d]", result.Output, result.Error, result.ExitCode)
+}
+
+func (e *Executor) FormatStepCommands() string {
+	var commands []string
+	messages := e.conversation.GetMessages()
+
+	for _, msg := range messages {
+		if msg.Role != llm.RoleAssistant || len(msg.ToolCalls) == 0 {
+			continue
+		}
+		for _, tc := range msg.ToolCalls {
+			if tc.Name != "shell" {
+				continue
+			}
+			var args struct {
+				Command string `json:"command"`
+			}
+			if err := json.Unmarshal(tc.Args, &args); err == nil && args.Command != "" {
+				commands = append(commands, args.Command)
+			}
+		}
+	}
+
+	data, _ := json.Marshal(commands)
+	return string(data)
+}
