@@ -34,14 +34,14 @@ type ProviderConfig struct {
 
 // DockerConfig holds Docker sandbox settings.
 type DockerConfig struct {
-	Image          string `mapstructure:"image"`
-	Workdir        string `mapstructure:"workdir"`
-	HostMount      string `mapstructure:"host_mount"`
-	Network        string `mapstructure:"network"`
-	Memory         string `mapstructure:"memory"`
-	CPU            string `mapstructure:"cpu"`
-	CommandTimeout int    `mapstructure:"command_timeout"`
-	OutputMaxSize  int    `mapstructure:"output_max_size"`
+	Image          string  `mapstructure:"image"`
+	Workdir        string  `mapstructure:"workdir"`
+	HostMount      string  `mapstructure:"host_mount"`
+	Network        string  `mapstructure:"network"`
+	Memory         string  `mapstructure:"memory"`
+	CPU            float64 `mapstructure:"cpu"`
+	CommandTimeout int     `mapstructure:"command_timeout"` // seconds
+	OutputMaxSize  int     `mapstructure:"output_max_size"`
 }
 
 // AgentConfig holds agent behavior settings.
@@ -54,6 +54,28 @@ type AgentConfig struct {
 // StorageConfig holds storage settings.
 type StorageConfig struct {
 	DBPath string `mapstructure:"db_path"`
+}
+
+// Validate checks the Config for logical correctness.
+func (c *Config) Validate() error {
+	// DefaultProvider must exist in Providers map
+	if _, ok := c.LLM.Providers[c.LLM.DefaultProvider]; !ok {
+		return fmt.Errorf("validate config: default_provider %q not found in providers", c.LLM.DefaultProvider)
+	}
+
+	if c.Agent.MaxSteps <= 0 {
+		return fmt.Errorf("validate config: agent.max_steps must be > 0, got %d", c.Agent.MaxSteps)
+	}
+
+	if c.Agent.MaxStepIters <= 0 {
+		return fmt.Errorf("validate config: agent.max_step_iters must be > 0, got %d", c.Agent.MaxStepIters)
+	}
+
+	if c.Agent.MaxReplans < 0 {
+		return fmt.Errorf("validate config: agent.max_replans must be >= 0, got %d", c.Agent.MaxReplans)
+	}
+
+	return nil
 }
 
 // Load reads configuration from files and environment, returning the parsed Config.
@@ -86,6 +108,10 @@ func Load() (*Config, error) {
 	// Expand ~ in DBPath
 	cfg.Storage.DBPath = expandHome(cfg.Storage.DBPath)
 
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+
 	return &cfg, nil
 }
 
@@ -93,15 +119,11 @@ func Load() (*Config, error) {
 func setDefaults(v *viper.Viper) {
 	// LLM defaults (Ollama)
 	v.SetDefault("llm.default_provider", "ollama")
-	v.SetDefault("llm.providers", map[string]interface{}{
-		"ollama": map[string]interface{}{
-			"base_url":    "http://localhost:11434",
-			"model":       "qwen2.5:14b",
-			"temperature": 0.7,
-			"max_tokens":  4096,
-			"api_key":     "",
-		},
-	})
+	v.SetDefault("llm.providers.ollama.base_url", "http://localhost:11434")
+	v.SetDefault("llm.providers.ollama.model", "qwen2.5:14b")
+	v.SetDefault("llm.providers.ollama.temperature", 0.7)
+	v.SetDefault("llm.providers.ollama.max_tokens", 4096)
+	v.SetDefault("llm.providers.ollama.api_key", "")
 
 	// Docker defaults
 	v.SetDefault("docker.image", "ubuntu:22.04")
@@ -109,7 +131,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("docker.host_mount", "")
 	v.SetDefault("docker.network", "none")
 	v.SetDefault("docker.memory", "512m")
-	v.SetDefault("docker.cpu", "1.0")
+	v.SetDefault("docker.cpu", 1.0)
 	v.SetDefault("docker.command_timeout", 60)
 	v.SetDefault("docker.output_max_size", 10240)
 

@@ -16,7 +16,7 @@ docker:
   host_mount: ""
   network: "none"
   memory: "512m"
-  cpu: "1.0"
+  cpu: 1.0
   command_timeout: 60
   output_max_size: 10240
 
