@@ -3,6 +3,7 @@ module github.com/zhangzhen/ai-agent
 go 1.25.0
 
 require (
+	github.com/mattn/go-sqlite3 v1.14.44
 	github.com/moby/moby/api v1.54.2
 	github.com/moby/moby/client v0.4.1
 	github.com/spf13/viper v1.21.0
