@@ -1,82 +1,82 @@
-# AI Agent Design Spec
+# AI Agent 设计规格
 
-## Overview
+## 概述
 
-A CLI-based AI agent written in Go that implements the Plan-and-Execute pattern. The agent receives a task from the user, calls an LLM to generate a step-by-step plan, then executes each step by invoking tools (Linux commands inside a Docker container), feeding results back to the LLM until the task is complete.
+一个基于 Go 语言的 CLI AI Agent，采用 Plan-and-Execute（先规划再执行）模式。Agent 接收用户任务，调用 LLM 生成分步计划，然后逐步执行每个步骤——在 Docker 容器内执行 Linux 命令，将结果反馈给 LLM，直至任务完成。
 
-## Requirements
+## 需求
 
-| Dimension | Decision |
-|-----------|----------|
-| Language | Go |
-| LLM | Multi-provider via unified interface, Ollama first |
-| Tools | Linux shell commands executed inside Docker containers |
-| Planning | Plan-and-Execute pattern |
-| Memory | Short-term (conversation) + working memory (task state) + persistent (SQLite) |
-| Interaction | CLI interactive mode |
-| Safety | Fully automatic execution, Docker container isolation |
-| Container lifecycle | One container per task, destroyed on completion |
+| 维度 | 决定 |
+|------|------|
+| 语言 | Go |
+| LLM | 多模型统一接口，Ollama 优先 |
+| 工具 | Linux 命令，在 Docker 容器内执行 |
+| 规划 | Plan-and-Execute 模式 |
+| 记忆 | 短期（对话历史）+ 工作记忆（任务状态）+ 持久化（SQLite） |
+| 交互 | CLI 交互式 |
+| 安全 | 全自动执行，Docker 容器隔离 |
+| 容器生命周期 | 一个任务一个容器，完成后销毁 |
 
-## Architecture
+## 架构
 
-Single-process layered architecture with clear separation of concerns:
+单进程分层架构，各层职责清晰：
 
 ```
 ┌─────────────────────────────────┐
-│           CLI Layer             │  User interaction, input/output
+│           CLI 层                │  用户交互、输入输出
 ├─────────────────────────────────┤
-│         Agent Engine            │  Core loop: Plan → Execute → Observe
+│         Agent 引擎              │  核心循环：规划 → 执行 → 观察
 ├──────────┬──────────┬───────────┤
-│ Planner  │ Executor │  Memory   │  Three core components
+│ 规划器    │ 执行器   │  记忆     │  三个核心组件
 ├──────────┴──────────┴───────────┤
-│        LLM Provider             │  Unified interface, adapts Ollama/OpenAI/Claude
+│        LLM Provider             │  统一接口，适配 Ollama/OpenAI/Claude
 ├─────────────────────────────────┤
-│      Tool Runtime (Docker)      │  Container management, command execution
+│      工具运行时（Docker）         │  容器管理，命令执行
 ├─────────────────────────────────┤
-│        Storage (SQLite)         │  Persistence layer
+│        存储层（SQLite）          │  持久化
 └─────────────────────────────────┘
 ```
 
-Each layer communicates through Go interfaces, making components independently testable and swappable.
+各层通过 Go interface 通信，组件可独立测试和替换。
 
-## Project Structure
+## 项目结构
 
 ```
 ai-agent/
 ├── cmd/
 │   └── agent/
-│       └── main.go              # Entry point, CLI initialization
+│       └── main.go              # 入口，CLI 初始化
 ├── internal/
 │   ├── agent/
-│   │   └── agent.go            # Agent Engine: core loop orchestration
+│   │   └── agent.go            # Agent 引擎：核心循环编排
 │   ├── planner/
-│   │   └── planner.go          # Planner: calls LLM to generate plan
+│   │   └── planner.go          # 规划器：调用 LLM 生成计划
 │   ├── executor/
-│   │   └── executor.go         # Executor: executes each step in the plan
+│   │   └── executor.go         # 执行器：逐步执行计划中的每个步骤
 │   ├── llm/
-│   │   ├── provider.go         # LLM unified interface definition
+│   │   ├── provider.go         # LLM 统一接口定义
 │   │   └── ollama/
-│   │       └── ollama.go       # Ollama adapter implementation
+│   │       └── ollama.go       # Ollama 适配实现
 │   ├── tool/
-│   │   ├── tool.go             # Tool interface definition
+│   │   ├── tool.go             # Tool 接口定义
 │   │   └── shell/
-│   │       └── shell.go        # Shell command tool (executes inside Docker)
+│   │       └── shell.go        # Shell 命令工具（Docker 内执行）
 │   ├── memory/
-│   │   ├── memory.go           # Memory interface definition
-│   │   ├── conversation.go     # Short-term: conversation history
-│   │   ├── working.go          # Working memory: task state
-│   │   └── store.go            # Persistent: SQLite storage
+│   │   ├── memory.go           # Memory 接口定义
+│   │   ├── conversation.go     # 短期记忆：对话历史
+│   │   ├── working.go          # 工作记忆：任务状态
+│   │   └── store.go            # 持久化：SQLite 存储
 │   ├── docker/
-│   │   └── runtime.go          # Docker container lifecycle management
+│   │   └── runtime.go          # Docker 容器生命周期管理
 │   └── config/
-│       └── config.go           # Configuration loading (YAML)
+│       └── config.go           # 配置加载（YAML）
 ├── configs/
-│   └── default.yaml            # Default configuration file
+│   └── default.yaml            # 默认配置文件
 ├── go.mod
 └── go.sum
 ```
 
-## Core Interfaces
+## 核心接口
 
 ### LLM Provider
 
@@ -141,53 +141,53 @@ type Memory interface {
 }
 ```
 
-## Agent Engine: Core Loop
+## Agent 引擎：核心循环
 
-The Agent Engine orchestrates the entire Plan-and-Execute flow:
+Agent 引擎编排整个 Plan-and-Execute 流程：
 
-1. Create a Docker container for the task.
-2. Call the Planner to generate a plan (list of steps) from the user's goal.
-3. For each step in the plan, run an ExecuteStep loop (ReAct within the step):
-   a. Assemble prompt with step goal + working memory context.
-   b. Call LLM.
-   c. If LLM returns tool_call: execute the tool inside the container, append result to context, go to (b).
-   d. If LLM returns step completion: record result in working memory, break.
-4. After all steps complete, generate a final summary.
-5. Persist the task record to SQLite.
-6. Destroy the Docker container.
+1. 为任务创建 Docker 容器。
+2. 调用规划器，根据用户目标生成计划（步骤列表）。
+3. 对计划中的每个步骤，运行 ExecuteStep 循环（步骤内的 ReAct）：
+   a. 组装 prompt：步骤目标 + 工作记忆上下文。
+   b. 调用 LLM。
+   c. 如果 LLM 返回 tool_call：在容器内执行工具，将结果追加到上下文，回到 (b)。
+   d. 如果 LLM 返回步骤完成：将结果记录到工作记忆，break。
+4. 所有步骤完成后，生成最终总结。
+5. 将任务记录持久化到 SQLite。
+6. 销毁 Docker 容器。
 
-### Safety Bounds
+### 安全边界
 
-| Parameter | Default | Purpose |
-|-----------|---------|---------|
-| max_steps | 20 | Maximum number of steps per task |
-| max_step_iters | 10 | Maximum LLM iterations within a single step |
-| max_replans | 3 | Maximum number of replan attempts |
+| 参数 | 默认值 | 用途 |
+|------|--------|------|
+| max_steps | 20 | 单任务最大步骤数 |
+| max_step_iters | 10 | 单步骤内最大 LLM 迭代次数 |
+| max_replans | 3 | 最大重规划次数 |
 
-### Replan Mechanism
+### 重规划机制
 
-When a step fails (command error, LLM determines it cannot complete):
+当某个步骤执行失败（命令报错、LLM 判断无法完成）时：
 
-1. Summarize the failure reason along with all completed steps.
-2. Re-invoke the Planner to generate a new plan for the remaining work.
-3. Continue execution (bounded by `max_replans`).
+1. 汇总失败原因和所有已完成步骤。
+2. 重新调用规划器，生成新的剩余计划。
+3. 继续执行（受 `max_replans` 约束）。
 
-### Step Context Passing
+### 步骤间上下文传递
 
-Each step's result summary is written into `WorkingState.StepResults`. When the next step begins, this context is included in the prompt so the LLM knows what has been accomplished and what data is available.
+每个步骤的结果摘要写入 `WorkingState.StepResults`。下一个步骤开始时，此上下文包含在 prompt 中，让 LLM 知道已完成的工作和可用数据。
 
-## LLM Provider Layer
+## LLM Provider 层
 
-### Ollama Adapter
+### Ollama 适配器
 
-Ollama exposes an OpenAI-compatible `/api/chat` endpoint with function calling support. The adapter:
+Ollama 提供兼容 OpenAI 的 `/api/chat` 接口，支持 function calling。适配器职责：
 
-1. Converts unified `Message` types to Ollama request format.
-2. Converts `[]ToolDef` to Ollama's tools field.
-3. Parses Ollama responses, extracting tool_calls or text content.
-4. Handles non-streaming responses (streaming deferred to future iteration).
+1. 将统一 `Message` 类型转换为 Ollama 请求格式。
+2. 将 `[]ToolDef` 转换为 Ollama 的 tools 字段。
+3. 解析 Ollama 响应，提取 tool_calls 或文本内容。
+4. 处理非流式响应（流式响应推迟到后续版本）。
 
-### Provider Registry
+### Provider 注册机制
 
 ```go
 var providers = map[string]func(cfg ProviderConfig) (LLMProvider, error){
@@ -203,49 +203,49 @@ func NewProvider(name string, cfg ProviderConfig) (LLMProvider, error) {
 }
 ```
 
-Adding a new provider requires only implementing `LLMProvider` and registering a factory function. No existing code changes needed.
+新增 Provider 只需实现 `LLMProvider` 接口 + 注册工厂函数，无需修改已有代码。
 
-## Tool System: Shell + Docker Runtime
+## 工具系统：Shell + Docker 运行时
 
-### Shell Tool Definition
+### Shell 工具定义
 
-The shell tool is the only tool in the initial version:
+初版唯一的工具：
 
-- **Name**: `shell`
-- **Description**: Execute a shell command in the Linux environment
-- **Parameters**: `command` (string, required), `workdir` (string, optional)
-- **Returns**: `ToolResult` with stdout, stderr, and exit code
+- **名称**：`shell`
+- **描述**：在 Linux 环境中执行 shell 命令
+- **参数**：`command`（string，必填），`workdir`（string，可选）
+- **返回**：`ToolResult`，包含 stdout、stderr 和退出码
 
-### Docker Runtime
+### Docker 运行时
 
-Manages the container lifecycle using the Docker Engine API (`github.com/docker/docker/client`):
+使用 Docker Engine API（`github.com/docker/docker/client`）管理容器生命周期：
 
-- **CreateContainer**: Starts a container with `sleep infinity`, mounts the work directory, applies resource limits.
-- **Exec**: Runs a command via `docker exec` with timeout control, captures stdout/stderr/exit code.
-- **DestroyContainer**: Force-removes the container.
+- **CreateContainer**：启动容器，执行 `sleep infinity`，挂载工作目录，应用资源限制。
+- **Exec**：通过 `docker exec` 执行命令，带超时控制，捕获 stdout/stderr/退出码。
+- **DestroyContainer**：强制删除容器。
 
-### Docker Configuration
+### Docker 配置
 
-| Parameter | Default | Purpose |
-|-----------|---------|---------|
-| image | `ubuntu:22.04` | Base container image |
-| workdir | `/workspace` | Working directory inside container |
-| host_mount | (empty) | Host directory to mount (empty = no mount) |
-| network | `none` | Container network mode |
-| memory | `512m` | Memory limit |
-| cpu | `1.0` | CPU limit |
-| command_timeout | 60s | Per-command timeout |
-| output_max_size | 10240 bytes | Truncate stdout/stderr beyond this size |
+| 参数 | 默认值 | 用途 |
+|------|--------|------|
+| image | `ubuntu:22.04` | 容器基础镜像 |
+| workdir | `/workspace` | 容器内工作目录 |
+| host_mount | （空） | 宿主机挂载目录（空则不挂载） |
+| network | `none` | 容器网络模式 |
+| memory | `512m` | 内存限制 |
+| cpu | `1.0` | CPU 限制 |
+| command_timeout | 60s | 单条命令超时 |
+| output_max_size | 10240 字节 | stdout/stderr 超出此大小截断 |
 
-## Memory System
+## 记忆系统
 
-### Short-term: Conversation
+### 短期记忆：Conversation
 
-- Maintains `[]Message` for the current step's LLM dialogue.
-- When messages exceed `maxLen` (default 50), early messages are summarized via LLM into a single summary message while recent messages are preserved.
-- Reset at the start of each step; only working memory context carries over.
+- 维护当前步骤的 LLM 对话历史 `[]Message`。
+- 消息数超过 `maxLen`（默认 50 条）时，对早期消息调用 LLM 生成摘要，保留近期消息。
+- 每个步骤开始时重置对话，只携带工作记忆中的上下文。
 
-### Working Memory: WorkingState
+### 工作记忆：WorkingState
 
 ```go
 type WorkingState struct {
@@ -270,11 +270,11 @@ type PlanStep struct {
 }
 ```
 
-- Persists throughout the entire task lifecycle.
-- Updated after each step with results and discovered data.
-- Passed to each subsequent step so the LLM has full context of progress.
+- 贯穿整个任务生命周期。
+- 每个步骤完成后更新结果和发现的数据。
+- 传递给后续步骤，让 LLM 拥有完整的进度上下文。
 
-### Persistent: SQLite
+### 持久化：SQLite
 
 ```sql
 CREATE TABLE tasks (
@@ -294,7 +294,7 @@ CREATE TABLE task_steps (
     description TEXT,
     status      TEXT,
     result      TEXT,
-    commands    TEXT,             -- JSON: list of executed commands
+    commands    TEXT,             -- JSON：执行过的命令列表
     created_at  DATETIME,
     finished_at DATETIME
 );
@@ -309,13 +309,13 @@ CREATE TABLE conversations (
 );
 ```
 
-- Uses `github.com/mattn/go-sqlite3`.
-- Database file stored at `~/.ai-agent/data.db`.
-- Enables history browsing, debugging, and future long-term memory retrieval.
+- 使用 `github.com/mattn/go-sqlite3`。
+- 数据库文件默认存储在 `~/.ai-agent/data.db`。
+- 用途：浏览历史任务、调试分析、后续可扩展为长期记忆检索。
 
-## CLI Layer
+## CLI 层
 
-### Interactive Flow
+### 交互流程
 
 ```
 $ ai-agent
@@ -323,52 +323,52 @@ $ ai-agent
 AI Agent v0.1.0
 Model: ollama/qwen2.5:14b | Docker: ubuntu:22.04
 
-> [user types task]
+> [用户输入任务]
 
-Plan generated:
+📋 生成计划：
   Step 1: ...
   Step 2: ...
   Step 3: ...
 
-Executing Step 1: ...
-  shell: [command]
-  Done
+▶ 执行 Step 1: ...
+  🔧 shell: [命令]
+  ✅ 完成
 
-Executing Step 2: ...
-  shell: [command]
-  Done
+▶ 执行 Step 2: ...
+  🔧 shell: [命令]
+  ✅ 完成
 
 ...
 
-Result:
-  [final summary]
+📝 最终结果：
+  [结果摘要]
 
-> [awaiting next task, Ctrl+C to exit]
+> [等待下一个任务，Ctrl+C 退出]
 ```
 
-### Subcommands
+### 子命令
 
-| Command | Purpose |
-|---------|---------|
-| `ai-agent` | Default: interactive mode |
-| `ai-agent run "task"` | Single-shot execution (reserved) |
-| `ai-agent history` | View past tasks (reserved) |
-| `ai-agent config` | View/edit configuration (reserved) |
+| 命令 | 用途 |
+|------|------|
+| `ai-agent` | 默认：交互模式 |
+| `ai-agent run "任务"` | 单次执行模式（预留） |
+| `ai-agent history` | 查看历史任务（预留） |
+| `ai-agent config` | 查看/修改配置（预留） |
 
-### Libraries
+### 依赖库
 
-| Dependency | Purpose |
-|------------|---------|
-| `github.com/spf13/cobra` | CLI framework |
-| `github.com/spf13/viper` | Configuration loading (YAML) |
-| `github.com/chzyer/readline` | Interactive input with line editing and history |
-| `github.com/fatih/color` | Terminal colored output |
+| 依赖 | 用途 |
+|------|------|
+| `github.com/spf13/cobra` | CLI 框架 |
+| `github.com/spf13/viper` | 配置加载（YAML） |
+| `github.com/chzyer/readline` | 交互式输入，支持行编辑和历史记录 |
+| `github.com/fatih/color` | 终端彩色输出 |
 | `github.com/docker/docker` | Docker Engine API |
-| `github.com/mattn/go-sqlite3` | SQLite driver |
+| `github.com/mattn/go-sqlite3` | SQLite 驱动 |
 
-## Configuration
+## 配置
 
-Full configuration file at `~/.ai-agent/config.yaml`:
+完整配置文件位于 `~/.ai-agent/config.yaml`：
 
 ```yaml
 llm:
@@ -399,13 +399,13 @@ storage:
   db_path: "~/.ai-agent/data.db"
 ```
 
-## Future Extensions
+## 后续扩展
 
-These are explicitly out of scope for the initial version but the architecture supports them:
+以下内容明确不在初版范围内，但架构已为其预留支持：
 
-- **Additional LLM providers**: OpenAI, Anthropic (implement `LLMProvider` + register factory)
-- **MCP protocol support**: Dynamic tool discovery and integration
-- **Skills system**: Higher-level reusable capabilities composed from tools
-- **Streaming responses**: Real-time output from LLM and tool execution
-- **Multi-agent**: Orchestrator pattern delegating to specialist agents
-- **Web UI**: HTTP API layer on top of the Agent Engine
+- **更多 LLM Provider**：OpenAI、Anthropic（实现 `LLMProvider` + 注册工厂函数）
+- **MCP 协议支持**：动态工具发现与集成
+- **Skills 系统**：基于工具组合的高级可复用能力
+- **流式响应**：LLM 和工具执行的实时输出
+- **多 Agent**：编排器模式，委派给专业 Agent
+- **Web UI**：在 Agent 引擎之上的 HTTP API 层
