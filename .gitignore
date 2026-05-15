@@ -1,0 +1,12 @@
+# 编译产物
+ai-agent
+*.exe
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
