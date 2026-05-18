@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"os"
 	"os/signal"
@@ -29,7 +30,12 @@ var (
 	resultColor = color.New(color.FgWhite, color.Bold)
 )
 
+var debugMode bool
+
 func main() {
+	flag.BoolVar(&debugMode, "debug", false, "启用调试模式，打印与大模型的交互过程")
+	flag.Parse()
+
 	// 1. Load config
 	cfg, err := config.Load()
 	if err != nil {
@@ -44,6 +50,11 @@ func main() {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "初始化 LLM 提供者失败: %v\n", err)
 		os.Exit(1)
+	}
+
+	// Wrap with debug provider if --debug flag is set
+	if debugMode {
+		provider = llm.NewDebugProvider(provider)
 	}
 
 	// 3. Init Docker Runtime
@@ -77,6 +88,9 @@ func main() {
 	// 7. Print welcome
 	titleColor.Println("AI Agent v0.1.0")
 	infoColor.Printf("Model: %s/%s | Docker: %s\n", providerName, providerCfg.Model, cfg.Docker.Image)
+	if debugMode {
+		toolColor.Println("🐛 调试模式已启用，将打印与大模型的交互过程")
+	}
 
 	// 8. Set up context with cancel + signal handling
 	ctx, cancel := context.WithCancel(context.Background())
