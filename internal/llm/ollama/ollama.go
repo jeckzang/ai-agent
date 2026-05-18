@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
+	"strings"
 
 	"github.com/zhangzhen/ai-agent/internal/config"
 	"github.com/zhangzhen/ai-agent/internal/llm"
@@ -46,6 +48,7 @@ type chatRequest struct {
 	Messages []chatMessage    `json:"messages"`
 	Tools    []chatTool       `json:"tools,omitempty"`
 	Stream   bool             `json:"stream"`
+	Think    *bool            `json:"think,omitempty"` // 禁用 thinking 模式（qwen3 等模型）
 	Options  chatOptions      `json:"options,omitempty"`
 }
 
@@ -137,11 +140,13 @@ func (p *Provider) Chat(ctx context.Context, messages []llm.Message, tools []llm
 	}
 
 	// Build request
+	thinkFalse := false
 	reqBody := chatRequest{
 		Model:    p.model,
 		Messages: ollamaMessages,
 		Tools:    ollamaTools,
 		Stream:   false,
+		Think:    &thinkFalse, // 禁用 thinking，避免思考内容占用 token
 		Options: chatOptions{
 			Temperature: p.temperature,
 			NumPredict:  p.maxTokens,
@@ -185,7 +190,7 @@ func (p *Provider) Chat(ctx context.Context, messages []llm.Message, tools []llm
 
 	// Build llm.Response
 	result := &llm.Response{
-		Content: chatResp.Message.Content,
+		Content: stripThinkTags(chatResp.Message.Content),
 	}
 
 	// Extract tool calls
@@ -215,4 +220,23 @@ func (p *Provider) Chat(ctx context.Context, messages []llm.Message, tools []llm
 	}
 
 	return result, nil
+}
+
+// thinkTagRe matches <think>...</think> blocks (including multiline)
+var thinkTagRe = regexp.MustCompile(`(?s)<think>.*?</think>`)
+
+// stripThinkTags removes <think>...</think> blocks from model output.
+// Some models (qwen3, etc.) include thinking/reasoning in their response
+// even when think=false is not supported. This ensures only the actual
+// content is passed through.
+func stripThinkTags(content string) string {
+	// Remove complete <think>...</think> blocks
+	result := thinkTagRe.ReplaceAllString(content, "")
+
+	// Handle case where <think> was opened but never closed (truncated thinking)
+	if idx := strings.Index(result, "<think>"); idx != -1 {
+		result = result[:idx]
+	}
+
+	return strings.TrimSpace(result)
 }
