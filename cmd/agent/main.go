@@ -92,7 +92,16 @@ func main() {
 		toolColor.Println("🐛 调试模式已启用，将打印与大模型的交互过程")
 	}
 
-	// 8. Set up context with cancel + signal handling
+	// 8. Start agent (create Docker container for the session)
+	infoColor.Print("正在启动执行环境...")
+	if err := ag.Start(context.Background()); err != nil {
+		fmt.Fprintf(os.Stderr, "\n初始化容器失败: %v\n", err)
+		os.Exit(1)
+	}
+	defer ag.Stop()
+	infoColor.Println(" ✓")
+
+	// 9. Set up context with cancel + signal handling
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -100,10 +109,14 @@ func main() {
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
 		<-sigCh
+		fmt.Println()
+		infoColor.Println("正在清理执行环境...")
+		ag.Stop()
 		cancel()
+		os.Exit(0)
 	}()
 
-	// 9. Create readline instance
+	// 10. Create readline instance
 	home, _ := os.UserHomeDir()
 	historyFile := filepath.Join(home, ".ai-agent", "history")
 
@@ -117,7 +130,7 @@ func main() {
 	}
 	defer rl.Close()
 
-	// 10. Interactive loop
+	// 11. Interactive loop
 	for {
 		line, err := rl.Readline()
 		if err != nil {

@@ -46,12 +46,13 @@ type EventHandler func(event Event)
 // Agent is the core orchestration layer that ties together all components
 // to execute a Plan-and-Execute loop.
 type Agent struct {
-	cfg      *config.Config
-	provider llm.Provider
-	runtime  *docker.Runtime
-	store    *memory.Store
-	planner  *planner.Planner
-	onEvent  EventHandler
+	cfg         *config.Config
+	provider    llm.Provider
+	runtime     *docker.Runtime
+	store       *memory.Store
+	planner     *planner.Planner
+	onEvent     EventHandler
+	containerID string // 容器在 Start 时创建，整个会话复用
 }
 
 // New creates a new Agent instance with the given dependencies.
@@ -70,8 +71,32 @@ func (a *Agent) SetEventHandler(handler EventHandler) {
 	a.onEvent = handler
 }
 
+// Start creates the Docker container for the session. Must be called before Run.
+func (a *Agent) Start(ctx context.Context) error {
+	containerID, err := a.runtime.CreateContainer(ctx)
+	if err != nil {
+		return fmt.Errorf("creating container: %w", err)
+	}
+	a.containerID = containerID
+	return nil
+}
+
+// Stop destroys the Docker container. Should be called when the session ends.
+func (a *Agent) Stop() error {
+	if a.containerID == "" {
+		return nil
+	}
+	err := a.runtime.DestroyContainer(context.Background(), a.containerID)
+	a.containerID = ""
+	return err
+}
+
 // Run orchestrates the full task lifecycle for the given goal.
 func (a *Agent) Run(ctx context.Context, goal string) (string, error) {
+	if a.containerID == "" {
+		return "", fmt.Errorf("agent not started, call Start() first")
+	}
+
 	// 1. Generate task ID
 	taskID := uuid.New().String()
 
@@ -86,54 +111,44 @@ func (a *Agent) Run(ctx context.Context, goal string) (string, error) {
 		return "", fmt.Errorf("saving task record: %w", err)
 	}
 
-	// 3. Create Docker container
-	containerID, err := a.runtime.CreateContainer(ctx)
-	if err != nil {
-		a.failTask(task, fmt.Sprintf("创建容器失败: %v", err))
-		return "", fmt.Errorf("creating container: %w", err)
-	}
-
-	// 4. Defer container cleanup (use context.Background for cleanup)
-	defer a.runtime.DestroyContainer(context.Background(), containerID)
-
-	// 5. Create ShellTool
-	shellTool := shell.New(a.runtime, containerID)
+	// 3. Create ShellTool (uses session-level container)
+	shellTool := shell.New(a.runtime, a.containerID)
 	tools := []tool.Tool{shellTool}
 
-	// 6. Create WorkingState
+	// 4. Create WorkingState
 	state := memory.NewWorkingState(goal)
 
-	// 7. Call planner to create plan
+	// 5. Call planner to create plan
 	plan, err := a.planner.CreatePlan(ctx, goal)
 	if err != nil {
 		a.failTask(task, fmt.Sprintf("创建计划失败: %v", err))
 		return "", fmt.Errorf("creating plan: %w", err)
 	}
 
-	// 8. Set plan creation time and attach to state
+	// 6. Set plan creation time and attach to state
 	plan.Created = time.Now()
 	state.SetPlan(plan)
 
-	// 9. Emit EventPlanCreated
+	// 7. Emit EventPlanCreated
 	a.emit(Event{
 		Type:    EventPlanCreated,
 		Message: "计划已创建",
 		Data:    plan,
 	})
 
-	// 10. Save plan JSON to task record
+	// 8. Save plan JSON to task record
 	planJSON, _ := json.Marshal(plan)
 	task.Plan = string(planJSON)
 	_ = a.store.SaveTask(task)
 
-	// 11. Execute plan
+	// 9. Execute plan
 	result, err := a.executePlan(ctx, state, tools)
 	if err != nil {
 		a.failTask(task, fmt.Sprintf("执行计划失败: %v", err))
 		return "", fmt.Errorf("executing plan: %w", err)
 	}
 
-	// 12. Mark task completed
+	// 10. Mark task completed
 	task.Status = "completed"
 	task.Result = result
 	task.FinishedAt = time.Now()
