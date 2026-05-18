@@ -15,7 +15,8 @@
 | 记忆 | 短期（对话历史）+ 工作记忆（任务状态）+ 持久化（SQLite） |
 | 交互 | CLI 交互式 |
 | 安全 | 全自动执行，Docker 容器隔离 |
-| 容器生命周期 | 一个任务一个容器，完成后销毁 |
+| 容器生命周期 | 与 CLI 会话一致：启动时创建，退出时销毁，多任务复用 |
+| 调试 | `--debug` 参数打印与大模型的交互过程 |
 
 ## 架构
 
@@ -55,6 +56,7 @@ ai-agent/
 │   │   └── executor.go         # 执行器：逐步执行计划中的每个步骤
 │   ├── llm/
 │   │   ├── provider.go         # LLM 统一接口定义
+│   │   ├── debug.go            # Debug 装饰器，打印 LLM 交互过程
 │   │   └── ollama/
 │   │       └── ollama.go       # Ollama 适配实现
 │   ├── tool/
@@ -63,15 +65,17 @@ ai-agent/
 │   │       └── shell.go        # Shell 命令工具（Docker 内执行）
 │   ├── memory/
 │   │   ├── memory.go           # Memory 接口定义
+│   │   ├── types.go            # 记录类型（TaskRecord, StepRecord）
 │   │   ├── conversation.go     # 短期记忆：对话历史
 │   │   ├── working.go          # 工作记忆：任务状态
 │   │   └── store.go            # 持久化：SQLite 存储
 │   ├── docker/
-│   │   └── runtime.go          # Docker 容器生命周期管理
+│   │   ├── runtime.go          # Docker 容器生命周期管理
+│   │   └── stdcopy.go          # Docker 流复用协议解析
 │   └── config/
 │       └── config.go           # 配置加载（YAML）
 ├── configs/
-│   └── default.yaml            # 默认配置文件
+│   └── config.yaml             # 默认配置文件
 ├── go.mod
 └── go.sum
 ```
@@ -143,18 +147,21 @@ type Memory interface {
 
 ## Agent 引擎：核心循环
 
-Agent 引擎编排整个 Plan-and-Execute 流程：
+Agent 引擎编排整个 Plan-and-Execute 流程。容器生命周期与 CLI 会话一致：
 
-1. 为任务创建 Docker 容器。
-2. 调用规划器，根据用户目标生成计划（步骤列表）。
-3. 对计划中的每个步骤，运行 ExecuteStep 循环（步骤内的 ReAct）：
+**会话级（启动/退出）：**
+- `Start()`：CLI 启动时创建 Docker 容器，整个会话期间复用。
+- `Stop()`：CLI 退出时（正常退出或 Ctrl+C）销毁容器。
+
+**任务级（每次 Run）：**
+1. 调用规划器，根据用户目标生成计划（步骤列表）。
+2. 对计划中的每个步骤，运行 ExecuteStep 循环（步骤内的 ReAct）：
    a. 组装 prompt：步骤目标 + 工作记忆上下文。
    b. 调用 LLM。
    c. 如果 LLM 返回 tool_call：在容器内执行工具，将结果追加到上下文，回到 (b)。
    d. 如果 LLM 返回步骤完成：将结果记录到工作记忆，break。
-4. 所有步骤完成后，生成最终总结。
-5. 将任务记录持久化到 SQLite。
-6. 销毁 Docker 容器。
+3. 所有步骤完成后，生成最终总结。
+4. 将任务记录持久化到 SQLite。
 
 ### 安全边界
 
@@ -218,16 +225,22 @@ func NewProvider(name string, cfg ProviderConfig) (LLMProvider, error) {
 
 ### Docker 运行时
 
-使用 Docker Engine API（`github.com/docker/docker/client`）管理容器生命周期：
+使用 Docker Engine API（`github.com/moby/moby/client`）管理容器生命周期：
 
 - **CreateContainer**：启动容器，执行 `sleep infinity`，挂载工作目录，应用资源限制。
 - **Exec**：通过 `docker exec` 执行命令，带超时控制，捕获 stdout/stderr/退出码。
 - **DestroyContainer**：强制删除容器。
 
+**Docker socket 检测优先级：**
+1. 配置文件 `docker.host` 显式指定
+2. `DOCKER_HOST` 环境变量
+3. 自动检测（扫描 Docker Desktop、Colima、Rancher Desktop、Podman 常见路径）
+
 ### Docker 配置
 
 | 参数 | 默认值 | 用途 |
 |------|--------|------|
+| host | （空，自动检测） | Docker daemon socket 地址 |
 | image | `ubuntu:22.04` | 容器基础镜像 |
 | workdir | `/workspace` | 容器内工作目录 |
 | host_mount | （空） | 宿主机挂载目录（空则不挂载） |
@@ -318,10 +331,12 @@ CREATE TABLE conversations (
 ### 交互流程
 
 ```
-$ ai-agent
+$ ai-agent [--debug]
 
 AI Agent v0.1.0
 Model: ollama/qwen2.5:14b | Docker: ubuntu:22.04
+🐛 调试模式已启用，将打印与大模型的交互过程  (仅 --debug 时显示)
+正在启动执行环境... ✓
 
 > [用户输入任务]
 
@@ -344,7 +359,14 @@ Model: ollama/qwen2.5:14b | Docker: ubuntu:22.04
   [结果摘要]
 
 > [等待下一个任务，Ctrl+C 退出]
+正在清理执行环境...
 ```
+
+### 启动参数
+
+| 参数 | 用途 |
+|------|------|
+| `--debug` | 启用调试模式，打印发送给 LLM 的完整 messages 和返回的 response |
 
 ### 子命令
 
@@ -359,12 +381,12 @@ Model: ollama/qwen2.5:14b | Docker: ubuntu:22.04
 
 | 依赖 | 用途 |
 |------|------|
-| `github.com/spf13/cobra` | CLI 框架 |
 | `github.com/spf13/viper` | 配置加载（YAML） |
 | `github.com/chzyer/readline` | 交互式输入，支持行编辑和历史记录 |
 | `github.com/fatih/color` | 终端彩色输出 |
-| `github.com/docker/docker` | Docker Engine API |
+| `github.com/moby/moby` | Docker Engine API |
 | `github.com/mattn/go-sqlite3` | SQLite 驱动 |
+| `github.com/google/uuid` | 任务 ID 生成 |
 
 ## 配置
 
@@ -381,12 +403,13 @@ llm:
       max_tokens: 4096
 
 docker:
+  host: ""                # 留空则自动检测（支持 Colima/Rancher/Podman）
   image: "ubuntu:22.04"
   workdir: "/workspace"
   host_mount: ""
   network: "none"
   memory: "512m"
-  cpu: "1.0"
+  cpu: 1.0
   command_timeout: 60
   output_max_size: 10240
 
