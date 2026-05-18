@@ -5,6 +5,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -31,7 +33,24 @@ type ExecResult struct {
 
 // NewRuntime creates a new Docker runtime with the given configuration.
 func NewRuntime(cfg config.DockerConfig) (*Runtime, error) {
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	opts := []client.Opt{client.WithAPIVersionNegotiation()}
+
+	// Determine Docker host: explicit config > DOCKER_HOST env > auto-detect
+	host := cfg.Host
+	if host == "" {
+		host = os.Getenv("DOCKER_HOST")
+	}
+	if host == "" {
+		host = detectDockerHost()
+	}
+
+	if host != "" {
+		opts = append(opts, client.WithHost(host))
+	} else {
+		opts = append(opts, client.FromEnv)
+	}
+
+	cli, err := client.NewClientWithOpts(opts...)
 	if err != nil {
 		return nil, fmt.Errorf("creating docker client: %w", err)
 	}
@@ -209,4 +228,31 @@ func parseMemory(s string) (int64, error) {
 	}
 
 	return value * multiplier, nil
+}
+
+// detectDockerHost tries to find a working Docker socket on the system.
+// Checks common locations for Docker Desktop, Colima, Rancher Desktop, Podman, etc.
+func detectDockerHost() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+
+	// Common Docker socket paths on macOS/Linux
+	candidates := []string{
+		"/var/run/docker.sock",                                    // Default Docker
+		filepath.Join(home, ".colima/default/docker.sock"),        // Colima default
+		filepath.Join(home, ".colima/docker.sock"),                // Colima alt
+		filepath.Join(home, ".rd/docker.sock"),                    // Rancher Desktop
+		filepath.Join(home, ".local/share/containers/podman/machine/podman.sock"), // Podman
+		"/run/user/" + fmt.Sprintf("%d", os.Getuid()) + "/podman/podman.sock",    // Podman rootless
+	}
+
+	for _, sock := range candidates {
+		if _, err := os.Stat(sock); err == nil {
+			return "unix://" + sock
+		}
+	}
+
+	return ""
 }

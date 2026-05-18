@@ -34,6 +34,7 @@ type ProviderConfig struct {
 
 // DockerConfig holds Docker sandbox settings.
 type DockerConfig struct {
+	Host           string  `mapstructure:"host"`             // Docker daemon socket (e.g. unix:///Users/xxx/.colima/default/docker.sock)
 	Image          string  `mapstructure:"image"`
 	Workdir        string  `mapstructure:"workdir"`
 	HostMount      string  `mapstructure:"host_mount"`
@@ -126,6 +127,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("llm.providers.ollama.api_key", "")
 
 	// Docker defaults
+	v.SetDefault("docker.host", "")
 	v.SetDefault("docker.image", "ubuntu:22.04")
 	v.SetDefault("docker.workdir", "/workspace")
 	v.SetDefault("docker.host_mount", "")
