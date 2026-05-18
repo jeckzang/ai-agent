@@ -142,7 +142,7 @@ func main() {
 		if input == "" {
 			continue
 		}
-		if input == "exit" || input == "quit" {
+		if input == "exit" || input == "quit" || input == "/exit" || input == "/quit" || input == "/退出" {
 			break
 		}
 
@@ -182,7 +182,7 @@ func printHelp() {
 	titleColor.Println("可用命令：")
 	fmt.Println("  /记忆 或 /memory  — 查看当前记忆状态（工作记忆 + 历史任务）")
 	fmt.Println("  /帮助 或 /help    — 显示此帮助信息")
-	fmt.Println("  exit / quit       — 退出程序")
+	fmt.Println("  /退出 或 /quit    — 退出程序")
 	fmt.Println()
 }
 
