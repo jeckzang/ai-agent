@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -53,6 +54,7 @@ type Agent struct {
 	planner     *planner.Planner
 	onEvent     EventHandler
 	containerID string // 容器在 Start 时创建，整个会话复用
+	lastState   *memory.WorkingState // 最近一次任务的工作记忆
 }
 
 // New creates a new Agent instance with the given dependencies.
@@ -117,6 +119,7 @@ func (a *Agent) Run(ctx context.Context, goal string) (string, error) {
 
 	// 4. Create WorkingState
 	state := memory.NewWorkingState(goal)
+	a.lastState = state
 
 	// 5. Call planner to create plan
 	plan, err := a.planner.CreatePlan(ctx, goal)
@@ -287,4 +290,52 @@ func (a *Agent) emit(event Event) {
 	if a.onEvent != nil {
 		a.onEvent(event)
 	}
+}
+
+// GetMemoryInfo returns formatted memory information for the /记忆 command.
+func (a *Agent) GetMemoryInfo() string {
+	var sb strings.Builder
+
+	sb.WriteString("═══ 记忆状态 ═══\n\n")
+
+	// 工作记忆（最近任务）
+	sb.WriteString("【工作记忆】\n")
+	if a.lastState != nil {
+		sb.WriteString(a.lastState.Summary())
+		if len(a.lastState.Variables) > 0 {
+			sb.WriteString("\n## 变量\n")
+			for k, v := range a.lastState.Variables {
+				sb.WriteString(fmt.Sprintf("  %s = %s\n", k, v))
+			}
+		}
+	} else {
+		sb.WriteString("  （暂无，尚未执行任务）\n")
+	}
+
+	// 持久化记忆（最近任务历史）
+	sb.WriteString("\n【持久化记忆（最近任务）】\n")
+	tasks, err := a.store.ListTasks(5)
+	if err != nil || len(tasks) == 0 {
+		sb.WriteString("  （暂无历史任务）\n")
+	} else {
+		for _, t := range tasks {
+			status := t.Status
+			switch status {
+			case "completed":
+				status = "✅ 完成"
+			case "failed":
+				status = "❌ 失败"
+			case "running":
+				status = "⏳ 执行中"
+			}
+			sb.WriteString(fmt.Sprintf("  [%s] %s (%s)\n", status, t.Goal, t.CreatedAt.Format("01-02 15:04")))
+		}
+	}
+
+	return sb.String()
+}
+
+// GetStore returns the memory store (for slash commands).
+func (a *Agent) GetStore() *memory.Store {
+	return a.store
 }

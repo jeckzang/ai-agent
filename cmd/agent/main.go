@@ -146,6 +146,12 @@ func main() {
 			break
 		}
 
+		// 处理斜杠命令
+		if strings.HasPrefix(input, "/") {
+			handleSlashCommand(input, ag)
+			continue
+		}
+
 		result, err := ag.Run(ctx, input)
 		if err != nil {
 			errorColor.Printf("❌ 错误: %v\n", err)
@@ -155,6 +161,29 @@ func main() {
 		resultColor.Printf("📝 最终结果:\n")
 		fmt.Println(result)
 	}
+}
+
+func handleSlashCommand(input string, ag *agent.Agent) {
+	cmd := strings.TrimPrefix(input, "/")
+	cmd = strings.TrimSpace(cmd)
+
+	switch cmd {
+	case "记忆", "memory":
+		fmt.Println(ag.GetMemoryInfo())
+	case "帮助", "help":
+		printHelp()
+	default:
+		errorColor.Printf("未知命令: /%s\n", cmd)
+		printHelp()
+	}
+}
+
+func printHelp() {
+	titleColor.Println("可用命令：")
+	fmt.Println("  /记忆 或 /memory  — 查看当前记忆状态（工作记忆 + 历史任务）")
+	fmt.Println("  /帮助 或 /help    — 显示此帮助信息")
+	fmt.Println("  exit / quit       — 退出程序")
+	fmt.Println()
 }
 
 func createEventHandler() agent.EventHandler {
