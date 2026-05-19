@@ -19,6 +19,7 @@ import (
 	"github.com/zhangzhen/ai-agent/internal/llm"
 	_ "github.com/zhangzhen/ai-agent/internal/llm/ollama" // register ollama provider
 	"github.com/zhangzhen/ai-agent/internal/memory"
+	"github.com/zhangzhen/ai-agent/internal/skill"
 )
 
 var (
@@ -79,8 +80,15 @@ func main() {
 	}
 	defer store.Close()
 
-	// 5. Create Agent
-	ag := agent.New(cfg, provider, runtime, store)
+	// 5. Init SkillManager
+	skillMgr, err := skill.NewSkillManager(cfg.Skills.Dir, cfg.Skills.AutoMatch)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "初始化技能管理器失败: %v\n", err)
+		os.Exit(1)
+	}
+
+	// 6. Create Agent
+	ag := agent.New(cfg, provider, runtime, store, skillMgr)
 
 	// 6. Set event handler
 	ag.SetEventHandler(createEventHandler())
@@ -90,6 +98,10 @@ func main() {
 	infoColor.Printf("Model: %s/%s | Docker: %s\n", providerName, providerCfg.Model, cfg.Docker.Image)
 	if debugMode {
 		toolColor.Println("🐛 调试模式已启用，将打印与大模型的交互过程")
+	}
+	skills := skillMgr.ListSkills()
+	if len(skills) > 0 {
+		infoColor.Printf("已加载 %d 个技能\n", len(skills))
 	}
 
 	// 8. Start agent (create Docker container for the session)
@@ -167,11 +179,15 @@ func handleSlashCommand(input string, ag *agent.Agent) {
 	cmd := strings.TrimPrefix(input, "/")
 	cmd = strings.TrimSpace(cmd)
 
-	switch cmd {
-	case "记忆", "memory":
+	switch {
+	case cmd == "记忆" || cmd == "memory":
 		fmt.Println(ag.GetMemoryInfo())
-	case "帮助", "help":
+	case cmd == "帮助" || cmd == "help":
 		printHelp()
+	case cmd == "skill" || cmd == "技能":
+		printSkillList(ag)
+	case strings.HasPrefix(cmd, "skill ") || strings.HasPrefix(cmd, "技能 "):
+		handleSkillSubcommand(cmd, ag)
 	default:
 		errorColor.Printf("未知命令: /%s\n", cmd)
 		printHelp()
@@ -180,10 +196,68 @@ func handleSlashCommand(input string, ag *agent.Agent) {
 
 func printHelp() {
 	titleColor.Println("可用命令：")
-	fmt.Println("  /记忆 或 /memory  — 查看当前记忆状态（工作记忆 + 历史任务）")
-	fmt.Println("  /帮助 或 /help    — 显示此帮助信息")
-	fmt.Println("  /退出 或 /quit    — 退出程序")
+	fmt.Println("  /记忆 或 /memory            — 查看当前记忆状态")
+	fmt.Println("  /skill 或 /技能             — 列出所有技能及激活状态")
+	fmt.Println("  /skill 激活 <name>          — 手动激活指定技能")
+	fmt.Println("  /skill 停用 <name>          — 手动停用指定技能")
+	fmt.Println("  /帮助 或 /help              — 显示此帮助信息")
+	fmt.Println("  /退出 或 /quit              — 退出程序")
 	fmt.Println()
+}
+
+func printSkillList(ag *agent.Agent) {
+	skills := ag.GetSkillManager().ListSkills()
+	if len(skills) == 0 {
+		infoColor.Println("暂无已加载的技能。请在 skills 目录中添加技能文件夹。")
+		return
+	}
+	titleColor.Println("已加载的技能：")
+	for _, s := range skills {
+		status := "  "
+		if s.Active {
+			status = "✓ "
+		}
+		fmt.Printf("  %s%-12s — %s\n", status, s.Name, s.Description)
+	}
+	fmt.Println()
+	infoColor.Println("使用 /skill 激活 <name> 或 /skill 停用 <name> 管理技能")
+}
+
+func handleSkillSubcommand(cmd string, ag *agent.Agent) {
+	var sub string
+	if strings.HasPrefix(cmd, "skill ") {
+		sub = strings.TrimPrefix(cmd, "skill ")
+	} else {
+		sub = strings.TrimPrefix(cmd, "技能 ")
+	}
+	sub = strings.TrimSpace(sub)
+
+	parts := strings.SplitN(sub, " ", 2)
+	if len(parts) < 2 {
+		errorColor.Println("用法: /skill 激活 <name> 或 /skill 停用 <name>")
+		return
+	}
+
+	action := parts[0]
+	name := strings.TrimSpace(parts[1])
+	mgr := ag.GetSkillManager()
+
+	switch action {
+	case "激活", "activate":
+		if err := mgr.ActivateSkill(name); err != nil {
+			errorColor.Printf("激活失败: %v\n", err)
+		} else {
+			stepColor.Printf("✓ 已激活技能: %s\n", name)
+		}
+	case "停用", "deactivate":
+		if err := mgr.DeactivateSkill(name); err != nil {
+			errorColor.Printf("停用失败: %v\n", err)
+		} else {
+			stepColor.Printf("✓ 已停用技能: %s\n", name)
+		}
+	default:
+		errorColor.Printf("未知操作: %s（支持：激活/activate, 停用/deactivate）\n", action)
+	}
 }
 
 func createEventHandler() agent.EventHandler {
