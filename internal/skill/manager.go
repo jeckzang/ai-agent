@@ -129,6 +129,7 @@ func (m *SkillManager) DeactivateAutoMatched() {
 }
 
 // GetActivePrompt 返回所有激活 skill 的指令文本（body 内容）
+// 注入时加框架说明，避免 LLM 将 skill 名误解为可调用的 tool
 func (m *SkillManager) GetActivePrompt() string {
 	var parts []string
 	for _, s := range m.skills {
@@ -139,7 +140,15 @@ func (m *SkillManager) GetActivePrompt() string {
 	if len(parts) == 0 {
 		return ""
 	}
-	return "## 已激活的技能\n\n" + strings.Join(parts, "\n\n")
+
+	header := `## 已激活的技能
+
+重要：以下技能内容是指导你如何使用 shell 工具完成任务的参考指令。
+你只能通过 shell 工具执行命令，不存在其他工具。技能名称不是工具名称，不要尝试调用它们。
+请根据技能中的指导，使用 shell 工具执行相应的命令。
+
+`
+	return header + strings.Join(parts, "\n\n")
 }
 
 // HasSkills 返回是否有可用的 skill
