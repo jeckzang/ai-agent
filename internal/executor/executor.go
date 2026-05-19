@@ -26,14 +26,16 @@ type Executor struct {
 	tools        []tool.Tool
 	maxIters     int
 	conversation *memory.Conversation
+	skillPrompt  string
 }
 
-func New(provider llm.Provider, tools []tool.Tool, maxIters int) *Executor {
+func New(provider llm.Provider, tools []tool.Tool, maxIters int, skillPrompt string) *Executor {
 	return &Executor{
 		provider:     provider,
 		tools:        tools,
 		maxIters:     maxIters,
 		conversation: memory.NewConversation(50),
+		skillPrompt:  skillPrompt,
 	}
 }
 
@@ -46,10 +48,15 @@ func (e *Executor) ExecuteStep(ctx context.Context, state *memory.WorkingState) 
 	step.Status = "running"
 
 	// Reset conversation and set up messages
+	systemContent := stepSystemPrompt
+	if e.skillPrompt != "" {
+		systemContent = systemContent + "\n\n" + e.skillPrompt
+	}
+
 	e.conversation.Reset()
 	e.conversation.Add(llm.Message{
 		Role:    llm.RoleSystem,
-		Content: stepSystemPrompt,
+		Content: systemContent,
 	})
 	e.conversation.Add(llm.Message{
 		Role:    llm.RoleSystem,
