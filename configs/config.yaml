@@ -9,7 +9,7 @@ llm:
       temperature: 0.7
       max_tokens: 4096
       api_key: ""
-      think: false              # 是否启用 thinking 模式（qwen3 等模型支持）
+      think: true              # 是否启用 thinking 模式（qwen3 等模型支持）
 
 docker:
   host: ""                # Docker socket 地址，留空则自动检测（支持 Colima/Rancher/Podman）
@@ -26,6 +26,7 @@ agent:
   max_steps: 100
   max_step_iters: 100
   max_replans: 3
+  debug_truncate: 0             # debug 日志截断长度，0 表示不截断，如 500 则超过 500 字符截断
 
 storage:
   db_path: "~/.ai-agent/data.db"

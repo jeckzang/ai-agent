@@ -55,9 +55,10 @@ type DockerConfig struct {
 
 // AgentConfig holds agent behavior settings.
 type AgentConfig struct {
-	MaxSteps     int `mapstructure:"max_steps"`
-	MaxStepIters int `mapstructure:"max_step_iters"`
-	MaxReplans   int `mapstructure:"max_replans"`
+	MaxSteps        int `mapstructure:"max_steps"`
+	MaxStepIters    int `mapstructure:"max_step_iters"`
+	MaxReplans      int `mapstructure:"max_replans"`
+	DebugTruncate   int `mapstructure:"debug_truncate"` // debug 模式下截断长度，0 表示不截断
 }
 
 // StorageConfig holds storage settings.
@@ -153,6 +154,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("agent.max_steps", 20)
 	v.SetDefault("agent.max_step_iters", 10)
 	v.SetDefault("agent.max_replans", 3)
+	v.SetDefault("agent.debug_truncate", 0) // 0 = 不截断
 
 	// Storage defaults
 	v.SetDefault("storage.db_path", "~/.ai-agent/data.db")

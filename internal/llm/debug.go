@@ -15,12 +15,21 @@ var debugDim = color.New(color.FgHiBlack)
 
 // DebugProvider wraps a Provider and prints all LLM interactions to stderr.
 type DebugProvider struct {
-	inner Provider
+	inner    Provider
+	truncate int // 截断长度，0 表示不截断
 }
 
 // NewDebugProvider wraps an existing provider with debug logging.
-func NewDebugProvider(inner Provider) Provider {
-	return &DebugProvider{inner: inner}
+// truncate: 每段内容的最大字符数，0 表示不截断。
+func NewDebugProvider(inner Provider, truncate int) Provider {
+	return &DebugProvider{inner: inner, truncate: truncate}
+}
+
+func (d *DebugProvider) mayTruncate(s string) string {
+	if d.truncate > 0 && len(s) > d.truncate {
+		return s[:d.truncate] + "...[truncated]"
+	}
+	return s
 }
 
 func (d *DebugProvider) Chat(ctx context.Context, messages []Message, tools []ToolDef) (*Response, error) {
@@ -35,7 +44,7 @@ func (d *DebugProvider) Chat(ctx context.Context, messages []Message, tools []To
 		}
 		fmt.Fprintf(os.Stderr, "\n")
 
-		content := msg.Content
+		content := d.mayTruncate(msg.Content)
 		for _, line := range strings.Split(content, "\n") {
 			debugDim.Fprintf(os.Stderr, "║   %s\n", line)
 		}
@@ -72,7 +81,8 @@ func (d *DebugProvider) Chat(ctx context.Context, messages []Message, tools []To
 	debugColor.Fprintf(os.Stderr, "\n╔══ LLM Response ═════════════════════════════════\n")
 
 	if resp.Content != "" {
-		for _, line := range strings.Split(resp.Content, "\n") {
+		content := d.mayTruncate(resp.Content)
+		for _, line := range strings.Split(content, "\n") {
 			debugDim.Fprintf(os.Stderr, "║ %s\n", line)
 		}
 	}

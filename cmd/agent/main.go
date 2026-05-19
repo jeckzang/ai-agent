@@ -55,7 +55,7 @@ func main() {
 
 	// Wrap with debug provider if --debug flag is set
 	if debugMode {
-		provider = llm.NewDebugProvider(provider)
+		provider = llm.NewDebugProvider(provider, cfg.Agent.DebugTruncate)
 	}
 
 	// 3. Init Docker Runtime
