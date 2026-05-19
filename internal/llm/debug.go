@@ -36,9 +36,6 @@ func (d *DebugProvider) Chat(ctx context.Context, messages []Message, tools []To
 		fmt.Fprintf(os.Stderr, "\n")
 
 		content := msg.Content
-		if len(content) > 500 {
-			content = content[:500] + "...[truncated]"
-		}
 		for _, line := range strings.Split(content, "\n") {
 			debugDim.Fprintf(os.Stderr, "║   %s\n", line)
 		}
@@ -75,11 +72,7 @@ func (d *DebugProvider) Chat(ctx context.Context, messages []Message, tools []To
 	debugColor.Fprintf(os.Stderr, "\n╔══ LLM Response ═════════════════════════════════\n")
 
 	if resp.Content != "" {
-		content := resp.Content
-		if len(content) > 1000 {
-			content = content[:1000] + "...[truncated]"
-		}
-		for _, line := range strings.Split(content, "\n") {
+		for _, line := range strings.Split(resp.Content, "\n") {
 			debugDim.Fprintf(os.Stderr, "║ %s\n", line)
 		}
 	}
