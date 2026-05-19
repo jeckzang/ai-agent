@@ -43,10 +43,13 @@ func (m *SkillManager) LoadSkills() error {
 		return fmt.Errorf("read skills dir: %w", err)
 	}
 	for _, entry := range entries {
-		if !entry.IsDir() {
+		// 使用 os.Stat 跟随符号链接判断是否为目录
+		entryPath := filepath.Join(m.skillsDir, entry.Name())
+		info, err := os.Stat(entryPath)
+		if err != nil || !info.IsDir() {
 			continue
 		}
-		skillFile := filepath.Join(m.skillsDir, entry.Name(), "SKILL.md")
+		skillFile := filepath.Join(entryPath, "SKILL.md")
 		if _, err := os.Stat(skillFile); os.IsNotExist(err) {
 			continue
 		}
@@ -55,7 +58,7 @@ func (m *SkillManager) LoadSkills() error {
 			fmt.Fprintf(os.Stderr, "warning: skip skill %s: %v\n", entry.Name(), err)
 			continue
 		}
-		skill.Path = filepath.Join(m.skillsDir, entry.Name())
+		skill.Path = entryPath
 		m.skills = append(m.skills, skill)
 	}
 	return nil
