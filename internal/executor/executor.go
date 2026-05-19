@@ -76,6 +76,9 @@ func (e *Executor) ExecuteStep(ctx context.Context, state *memory.WorkingState) 
 	}
 
 	// ReAct loop
+	consecutiveErrors := 0
+	maxConsecutiveErrors := 5 // 连续 5 次工具调用失败则提前终止
+
 	for i := 0; i < e.maxIters; i++ {
 		resp, err := e.provider.Chat(ctx, e.conversation.GetMessages(), toolDefs)
 		if err != nil {
@@ -104,14 +107,16 @@ func (e *Executor) ExecuteStep(ctx context.Context, state *memory.WorkingState) 
 			ToolCalls: resp.ToolCalls,
 		})
 
+		hasError := false
 		for _, tc := range resp.ToolCalls {
 			t, ok := toolMap[tc.Name]
 			if !ok {
 				e.conversation.Add(llm.Message{
 					Role:       llm.RoleTool,
-					Content:    fmt.Sprintf("error: unknown tool '%s'", tc.Name),
+					Content:    fmt.Sprintf("error: unknown tool '%s'. 你只能使用 shell 工具。", tc.Name),
 					ToolCallID: tc.ID,
 				})
+				hasError = true
 				continue
 			}
 
@@ -122,6 +127,7 @@ func (e *Executor) ExecuteStep(ctx context.Context, state *memory.WorkingState) 
 					Content:    fmt.Sprintf("error executing tool: %s", execErr.Error()),
 					ToolCallID: tc.ID,
 				})
+				hasError = true
 				continue
 			}
 
@@ -130,6 +136,24 @@ func (e *Executor) ExecuteStep(ctx context.Context, state *memory.WorkingState) 
 				Content:    formatToolResult(result),
 				ToolCallID: tc.ID,
 			})
+
+			// 非零退出码视为失败
+			if result.ExitCode != 0 {
+				hasError = true
+			} else {
+				consecutiveErrors = 0 // 重置连续失败计数
+			}
+		}
+
+		if hasError {
+			consecutiveErrors++
+		} else {
+			consecutiveErrors = 0
+		}
+
+		// 连续多次失败，提前终止
+		if consecutiveErrors >= maxConsecutiveErrors {
+			return fmt.Sprintf("连续 %d 次执行失败，提前终止步骤", maxConsecutiveErrors), false, nil
 		}
 	}
 
