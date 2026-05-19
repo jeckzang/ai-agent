@@ -15,6 +15,7 @@ import (
 	"github.com/zhangzhen/ai-agent/internal/llm"
 	"github.com/zhangzhen/ai-agent/internal/memory"
 	"github.com/zhangzhen/ai-agent/internal/planner"
+	"github.com/zhangzhen/ai-agent/internal/skill"
 	"github.com/zhangzhen/ai-agent/internal/tool"
 	"github.com/zhangzhen/ai-agent/internal/tool/shell"
 )
@@ -53,18 +54,20 @@ type Agent struct {
 	store       *memory.Store
 	planner     *planner.Planner
 	onEvent     EventHandler
-	containerID string // 容器在 Start 时创建，整个会话复用
+	containerID string             // 容器在 Start 时创建，整个会话复用
 	lastState   *memory.WorkingState // 最近一次任务的工作记忆
+	skillMgr    *skill.SkillManager
 }
 
 // New creates a new Agent instance with the given dependencies.
-func New(cfg *config.Config, provider llm.Provider, runtime *docker.Runtime, store *memory.Store) *Agent {
+func New(cfg *config.Config, provider llm.Provider, runtime *docker.Runtime, store *memory.Store, skillMgr *skill.SkillManager) *Agent {
 	return &Agent{
 		cfg:      cfg,
 		provider: provider,
 		runtime:  runtime,
 		store:    store,
 		planner:  planner.New(provider),
+		skillMgr: skillMgr,
 	}
 }
 
@@ -121,8 +124,13 @@ func (a *Agent) Run(ctx context.Context, goal string) (string, error) {
 	state := memory.NewWorkingState(goal)
 	a.lastState = state
 
+	// Auto-match skills
+	matched := a.skillMgr.MatchSkills(goal)
+	a.skillMgr.ActivateMatched(matched)
+	skillPrompt := a.skillMgr.GetActivePrompt()
+
 	// 5. Call planner to create plan
-	plan, err := a.planner.CreatePlan(ctx, goal)
+	plan, err := a.planner.CreatePlan(ctx, goal, skillPrompt)
 	if err != nil {
 		a.failTask(task, fmt.Sprintf("创建计划失败: %v", err))
 		return "", fmt.Errorf("creating plan: %w", err)
@@ -163,6 +171,8 @@ func (a *Agent) Run(ctx context.Context, goal string) (string, error) {
 		Data:    result,
 	})
 
+	a.skillMgr.DeactivateAutoMatched()
+
 	return result, nil
 }
 
@@ -171,6 +181,7 @@ func (a *Agent) executePlan(ctx context.Context, state *memory.WorkingState, too
 	maxReplans := a.cfg.Agent.MaxReplans
 	maxSteps := a.cfg.Agent.MaxSteps
 	replanCount := 0
+	skillPrompt := a.skillMgr.GetActivePrompt()
 
 	for {
 		// Get current step
@@ -188,7 +199,7 @@ func (a *Agent) executePlan(ctx context.Context, state *memory.WorkingState, too
 		})
 
 		// Create new executor per step
-		exec := executor.New(a.provider, tools, a.cfg.Agent.MaxStepIters)
+		exec := executor.New(a.provider, tools, a.cfg.Agent.MaxStepIters, skillPrompt)
 
 		// Execute step
 		result, success, err := exec.ExecuteStep(ctx, state)
@@ -225,7 +236,7 @@ func (a *Agent) executePlan(ctx context.Context, state *memory.WorkingState, too
 				Message: "正在重新规划...",
 			})
 
-			newPlan, err := a.planner.Replan(ctx, state, result)
+			newPlan, err := a.planner.Replan(ctx, state, result, skillPrompt)
 			if err != nil {
 				return "", fmt.Errorf("replanning failed: %w", err)
 			}
@@ -338,4 +349,9 @@ func (a *Agent) GetMemoryInfo() string {
 // GetStore returns the memory store (for slash commands).
 func (a *Agent) GetStore() *memory.Store {
 	return a.store
+}
+
+// GetSkillManager returns the skill manager (for slash commands).
+func (a *Agent) GetSkillManager() *skill.SkillManager {
+	return a.skillMgr
 }
