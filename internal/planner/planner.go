@@ -41,9 +41,13 @@ func New(provider llm.Provider) *Planner {
 	return &Planner{provider: provider}
 }
 
-func (p *Planner) CreatePlan(ctx context.Context, goal string) (*memory.Plan, error) {
+func (p *Planner) CreatePlan(ctx context.Context, goal string, skillPrompt string) (*memory.Plan, error) {
+	systemContent := planSystemPrompt
+	if skillPrompt != "" {
+		systemContent = systemContent + "\n\n" + skillPrompt
+	}
 	messages := []llm.Message{
-		{Role: llm.RoleSystem, Content: planSystemPrompt},
+		{Role: llm.RoleSystem, Content: systemContent},
 		{Role: llm.RoleUser, Content: "请为以下任务制定执行计划：\n\n" + goal},
 	}
 
@@ -68,7 +72,7 @@ func (p *Planner) CreatePlan(ctx context.Context, goal string) (*memory.Plan, er
 	return plan, nil
 }
 
-func (p *Planner) Replan(ctx context.Context, state *memory.WorkingState, failReason string) (*memory.Plan, error) {
+func (p *Planner) Replan(ctx context.Context, state *memory.WorkingState, failReason string, skillPrompt string) (*memory.Plan, error) {
 	var sb strings.Builder
 	sb.WriteString("## 任务目标\n")
 	sb.WriteString(state.TaskGoal)
@@ -79,8 +83,12 @@ func (p *Planner) Replan(ctx context.Context, state *memory.WorkingState, failRe
 	sb.WriteString("## 失败原因\n")
 	sb.WriteString(failReason)
 
+	systemContent := replanSystemPrompt
+	if skillPrompt != "" {
+		systemContent = systemContent + "\n\n" + skillPrompt
+	}
 	messages := []llm.Message{
-		{Role: llm.RoleSystem, Content: replanSystemPrompt},
+		{Role: llm.RoleSystem, Content: systemContent},
 		{Role: llm.RoleUser, Content: sb.String()},
 	}
 
