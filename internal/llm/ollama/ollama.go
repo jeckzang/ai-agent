@@ -24,6 +24,7 @@ type Provider struct {
 	model       string
 	temperature float64
 	maxTokens   int
+	think       bool
 	client      *http.Client
 }
 
@@ -37,6 +38,7 @@ func NewProvider(cfg config.ProviderConfig) (llm.Provider, error) {
 		model:       cfg.Model,
 		temperature: cfg.Temperature,
 		maxTokens:   cfg.MaxTokens,
+		think:       cfg.Think,
 		client:      &http.Client{},
 	}, nil
 }
@@ -140,13 +142,12 @@ func (p *Provider) Chat(ctx context.Context, messages []llm.Message, tools []llm
 	}
 
 	// Build request
-	thinkFalse := false
 	reqBody := chatRequest{
 		Model:    p.model,
 		Messages: ollamaMessages,
 		Tools:    ollamaTools,
 		Stream:   false,
-		Think:    &thinkFalse, // 禁用 thinking，避免思考内容占用 token
+		Think:    &p.think,
 		Options: chatOptions{
 			Temperature: p.temperature,
 			NumPredict:  p.maxTokens,

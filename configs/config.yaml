@@ -9,6 +9,7 @@ llm:
       temperature: 0.7
       max_tokens: 4096
       api_key: ""
+      think: false              # 是否启用 thinking 模式（qwen3 等模型支持）
 
 docker:
   host: ""                # Docker socket 地址，留空则自动检测（支持 Colima/Rancher/Podman）

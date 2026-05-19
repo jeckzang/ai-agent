@@ -37,6 +37,7 @@ type ProviderConfig struct {
 	Temperature float64 `mapstructure:"temperature"`
 	MaxTokens   int     `mapstructure:"max_tokens"`
 	APIKey      string  `mapstructure:"api_key"`
+	Think       bool    `mapstructure:"think"` // 是否启用 thinking 模式（qwen3 等模型）
 }
 
 // DockerConfig holds Docker sandbox settings.
@@ -135,6 +136,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("llm.providers.ollama.temperature", 0.7)
 	v.SetDefault("llm.providers.ollama.max_tokens", 4096)
 	v.SetDefault("llm.providers.ollama.api_key", "")
+	v.SetDefault("llm.providers.ollama.think", false)
 
 	// Docker defaults
 	v.SetDefault("docker.host", "")
