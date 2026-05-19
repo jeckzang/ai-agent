@@ -104,6 +104,11 @@ type planResponse struct {
 	} `json:"steps"`
 }
 
+// planResponseAlt 兼容模型返回字符串数组的情况：{"steps": ["步骤1", "步骤2"]}
+type planResponseAlt struct {
+	Steps []string `json:"steps"`
+}
+
 func parsePlanResponse(content string) (*memory.Plan, error) {
 	content = strings.TrimSpace(content)
 
@@ -118,28 +123,39 @@ func parsePlanResponse(content string) (*memory.Plan, error) {
 		content = strings.TrimSpace(content)
 	}
 
+	// 尝试标准格式：{"steps": [{"description": "..."}]}
 	var pr planResponse
-	if err := json.Unmarshal([]byte(content), &pr); err != nil {
-		return nil, fmt.Errorf("failed to parse plan response: %w", err)
-	}
-
-	if len(pr.Steps) == 0 {
-		return nil, fmt.Errorf("plan must have at least 1 step")
-	}
-
-	plan := &memory.Plan{
-		Steps: make([]memory.PlanStep, len(pr.Steps)),
-	}
-
-	for i, s := range pr.Steps {
-		plan.Steps[i] = memory.PlanStep{
-			Index:       i,
-			Description: s.Description,
-			Status:      "pending",
+	if err := json.Unmarshal([]byte(content), &pr); err == nil && len(pr.Steps) > 0 {
+		plan := &memory.Plan{
+			Steps: make([]memory.PlanStep, len(pr.Steps)),
 		}
+		for i, s := range pr.Steps {
+			plan.Steps[i] = memory.PlanStep{
+				Index:       i,
+				Description: s.Description,
+				Status:      "pending",
+			}
+		}
+		return plan, nil
 	}
 
-	return plan, nil
+	// 尝试字符串数组格式：{"steps": ["步骤1", "步骤2"]}
+	var alt planResponseAlt
+	if err := json.Unmarshal([]byte(content), &alt); err == nil && len(alt.Steps) > 0 {
+		plan := &memory.Plan{
+			Steps: make([]memory.PlanStep, len(alt.Steps)),
+		}
+		for i, s := range alt.Steps {
+			plan.Steps[i] = memory.PlanStep{
+				Index:       i,
+				Description: s,
+				Status:      "pending",
+			}
+		}
+		return plan, nil
+	}
+
+	return nil, fmt.Errorf("failed to parse plan response: unrecognized format")
 }
 
 // tryFixTruncatedPlan 尝试修复被截断的 JSON 计划
