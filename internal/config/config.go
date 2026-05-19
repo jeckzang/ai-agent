@@ -131,7 +131,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("docker.image", "ubuntu:22.04")
 	v.SetDefault("docker.workdir", "/workspace")
 	v.SetDefault("docker.host_mount", "")
-	v.SetDefault("docker.network", "none")
+	v.SetDefault("docker.network", "bridge")
 	v.SetDefault("docker.memory", "512m")
 	v.SetDefault("docker.cpu", 1.0)
 	v.SetDefault("docker.command_timeout", 60)

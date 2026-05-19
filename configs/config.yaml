@@ -12,10 +12,10 @@ llm:
 
 docker:
   host: ""                # Docker socket 地址，留空则自动检测（支持 Colima/Rancher/Podman）
-  image: "ubuntu:22.04"
+  image: "ubuntu:24.04"
   workdir: "/workspace"
   host_mount: ""
-  network: "none"
+  network: "bridge"
   memory: "512m"
   cpu: 1.0
   command_timeout: 60
