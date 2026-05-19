@@ -17,9 +17,10 @@ const stepSystemPrompt = `你是一个任务执行助手。你正在执行一个
 
 规则：
 1. 一次只执行一条命令，观察结果后再决定下一步。
-2. 如果命令失败，分析原因并尝试修复。
-3. 完成步骤目标后，用普通文本回复步骤完成的总结（不调用工具）。
-4. 如果确定无法完成步骤，回复以 "STEP_FAILED:" 开头，说明原因。`
+2. 如果命令失败（command not found），检查是否有已激活的技能提供了该命令。如果有，先安装该命令工具（npm install -g 或 pip install 或 apt-get install），然后重试。
+3. 严格按照技能文档中描述的命令格式执行，不要自己发明替代方案（如不要用 chromium 替代技能中指定的工具）。
+4. 完成步骤目标后，用普通文本回复步骤完成的总结（不调用工具）。
+5. 如果确定无法完成步骤，回复以 "STEP_FAILED:" 开头，说明原因。`
 
 type Executor struct {
 	provider     llm.Provider

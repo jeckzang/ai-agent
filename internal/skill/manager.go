@@ -143,9 +143,15 @@ func (m *SkillManager) GetActivePrompt() string {
 
 	header := `## 已激活的技能
 
-重要：以下技能内容是指导你如何使用 shell 工具完成任务的参考指令。
-你只能通过 shell 工具执行命令，不存在其他工具。技能名称不是工具名称，不要尝试调用它们。
-请根据技能中的指导，使用 shell 工具执行相应的命令。
+重要说明：
+1. 以下技能内容描述了可通过 shell 命令使用的工具和工作流。
+2. 你只能通过 shell 工具执行命令。技能名称不是工具名，不要作为 tool 调用。
+3. 如果技能中提到的命令不存在（command not found），请先安装它：
+   - 优先尝试 npm/npx 安装（如 npx 命令 或 npm install -g 包名）
+   - 或 pip install 包名
+   - 或 apt-get install 包名
+   安装后再执行技能中描述的操作流程。
+4. 严格按照技能中描述的命令格式和工作流程执行，不要自己发明替代方案。
 
 `
 	return header + strings.Join(parts, "\n\n")
