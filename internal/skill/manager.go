@@ -64,32 +64,33 @@ func (m *SkillManager) LoadSkills() error {
 	return nil
 }
 
-// MatchSkills 根据任务描述匹配 skill，返回匹配的 skill name 列表
-func (m *SkillManager) MatchSkills(taskGoal string) []string {
-	if !m.autoMatch {
-		return nil
+// GetSkillCatalog 返回所有 skill 的 name + description 列表（轻量，用于注入 system prompt）
+// LLM 据此判断应该使用哪些 skill
+func (m *SkillManager) GetSkillCatalog() string {
+	if len(m.skills) == 0 {
+		return ""
 	}
-	var matched []string
-	goalWords := tokenize(taskGoal)
+
+	var sb strings.Builder
+	sb.WriteString("## 可用技能\n\n")
+	sb.WriteString("以下是可用的技能列表。如果当前任务适合使用某个技能，请在计划中的 \"skills\" 字段指明：\n\n")
 	for _, s := range m.skills {
-		descWords := tokenize(s.Description)
-		hits := 0
-		for _, dw := range descWords {
-			if len(dw) < 2 {
-				continue
+		sb.WriteString(fmt.Sprintf("- **%s**: %s\n", s.Name, s.Description))
+	}
+	return sb.String()
+}
+
+// ActivateByNames 根据 LLM 返回的 skill 名称列表激活对应 skill
+func (m *SkillManager) ActivateByNames(names []string) {
+	for _, name := range names {
+		for _, s := range m.skills {
+			if s.Name == name && !s.Active {
+				s.Active = true
+				s.AutoMatched = true
+				m.active[name] = true
 			}
-			for _, gw := range goalWords {
-				if strings.Contains(gw, dw) || strings.Contains(dw, gw) {
-					hits++
-					break
-				}
-			}
-		}
-		if hits >= 2 {
-			matched = append(matched, s.Name)
 		}
 	}
-	return matched
 }
 
 // ActivateSkill 手动激活指定 skill
@@ -116,19 +117,6 @@ func (m *SkillManager) DeactivateSkill(name string) error {
 	return fmt.Errorf("skill not found: %s", name)
 }
 
-// ActivateMatched 自动激活匹配的 skill（标记为 AutoMatched）
-func (m *SkillManager) ActivateMatched(names []string) {
-	for _, name := range names {
-		for _, s := range m.skills {
-			if s.Name == name && !s.Active {
-				s.Active = true
-				s.AutoMatched = true
-				m.active[name] = true
-			}
-		}
-	}
-}
-
 // DeactivateAutoMatched 停用所有自动匹配激活的 skill（保留手动激活的）
 func (m *SkillManager) DeactivateAutoMatched() {
 	for _, s := range m.skills {
@@ -140,7 +128,7 @@ func (m *SkillManager) DeactivateAutoMatched() {
 	}
 }
 
-// GetActivePrompt 返回所有激活 skill 的指令文本
+// GetActivePrompt 返回所有激活 skill 的指令文本（body 内容）
 func (m *SkillManager) GetActivePrompt() string {
 	var parts []string
 	for _, s := range m.skills {
@@ -154,36 +142,12 @@ func (m *SkillManager) GetActivePrompt() string {
 	return "## 已激活的技能\n\n" + strings.Join(parts, "\n\n")
 }
 
+// HasSkills 返回是否有可用的 skill
+func (m *SkillManager) HasSkills() bool {
+	return len(m.skills) > 0
+}
+
 // ListSkills 返回所有已加载的 skill
 func (m *SkillManager) ListSkills() []*Skill {
 	return m.skills
-}
-
-// tokenize 对中文文本做简单分词（按标点、空格切分，过滤停用词）
-func tokenize(text string) []string {
-	replacer := strings.NewReplacer(
-		"，", " ", "。", " ", "、", " ", "；", " ", "：", " ",
-		"！", " ", "？", " ", "（", " ", "）", " ",
-		",", " ", ".", " ", ";", " ", ":", " ",
-		"!", " ", "?", " ", "(", " ", ")", " ",
-		"\n", " ", "\t", " ",
-	)
-	text = replacer.Replace(text)
-	words := strings.Fields(text)
-	stopWords := map[string]bool{
-		"的": true, "了": true, "在": true, "是": true, "和": true,
-		"与": true, "或": true, "等": true, "用": true, "到": true,
-		"对": true, "将": true, "从": true, "把": true, "被": true,
-		"给": true, "让": true, "向": true, "当": true, "需要": true,
-		"使用": true, "进行": true, "可以": true, "一个": true,
-	}
-	var result []string
-	for _, w := range words {
-		w = strings.TrimSpace(w)
-		if w == "" || stopWords[w] {
-			continue
-		}
-		result = append(result, w)
-	}
-	return result
 }

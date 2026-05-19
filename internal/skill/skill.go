@@ -10,12 +10,13 @@ import (
 
 // Skill 表示一个已加载的技能
 type Skill struct {
-	Name        string `yaml:"name"`
-	Description string `yaml:"description"`
-	Body        string // SKILL.md 正文（去掉 frontmatter）
-	Path        string // skill 目录路径
-	Active      bool   // 当前是否激活
-	AutoMatched bool   // 是否通过自动匹配激活（任务结束后自动停用）
+	Name        string   `yaml:"name"`
+	Description string   `yaml:"description"`
+	Keywords    []string `yaml:"keywords"` // 可选：用于匹配的触发关键词（支持中文）
+	Body        string   // SKILL.md 正文（去掉 frontmatter）
+	Path        string   // skill 目录路径
+	Active      bool     // 当前是否激活
+	AutoMatched bool     // 是否通过自动匹配激活（任务结束后自动停用）
 }
 
 // ParseSkillFile 解析 SKILL.md 文件，提取 frontmatter 和正文

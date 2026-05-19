@@ -20,7 +20,10 @@ const planSystemPrompt = `你是一个任务规划助手。你的职责是将用
 5. 步骤描述要简短，不要超过 30 个字。
 
 严格按以下 JSON 格式返回，不要包含任何其他内容：
-{"steps":[{"description":"步骤描述"}]}`
+{"skills":["需要使用的技能名称"],"steps":[{"description":"步骤描述"}]}
+
+如果不需要任何技能，skills 为空数组：
+{"skills":[],"steps":[{"description":"步骤描述"}]}`
 
 const replanSystemPrompt = `你是一个任务规划助手。之前的计划执行中遇到了问题，你需要根据已完成的步骤和失败原因，重新规划剩余步骤。
 
@@ -41,10 +44,16 @@ func New(provider llm.Provider) *Planner {
 	return &Planner{provider: provider}
 }
 
-func (p *Planner) CreatePlan(ctx context.Context, goal string, skillPrompt string) (*memory.Plan, error) {
+// PlanResult 包含计划和 LLM 选择的 skill 列表
+type PlanResult struct {
+	Plan   *memory.Plan
+	Skills []string // LLM 选择要使用的 skill 名称
+}
+
+func (p *Planner) CreatePlan(ctx context.Context, goal string, skillCatalog string) (*PlanResult, error) {
 	systemContent := planSystemPrompt
-	if skillPrompt != "" {
-		systemContent = systemContent + "\n\n" + skillPrompt
+	if skillCatalog != "" {
+		systemContent = systemContent + "\n\n" + skillCatalog
 	}
 	messages := []llm.Message{
 		{Role: llm.RoleSystem, Content: systemContent},
@@ -56,20 +65,19 @@ func (p *Planner) CreatePlan(ctx context.Context, goal string, skillPrompt strin
 		return nil, fmt.Errorf("LLM call failed: %w", err)
 	}
 
-	plan, err := parsePlanResponse(resp.Content)
+	result, err := parsePlanWithSkills(resp.Content)
 	if err != nil {
 		// 检测是否因为 token 截断导致 JSON 不完整
 		if resp.Usage.CompletionTokens > 0 && resp.Usage.CompletionTokens >= resp.Usage.TotalTokens-resp.Usage.PromptTokens {
-			// 尝试修复被截断的 JSON
 			plan, fixErr := tryFixTruncatedPlan(resp.Content)
 			if fixErr == nil {
-				return plan, nil
+				return &PlanResult{Plan: plan, Skills: nil}, nil
 			}
 		}
 		return nil, fmt.Errorf("解析计划失败（可能是模型输出被截断，当前 max_tokens=%d）: %w", resp.Usage.CompletionTokens, err)
 	}
 
-	return plan, nil
+	return result, nil
 }
 
 func (p *Planner) Replan(ctx context.Context, state *memory.WorkingState, failReason string, skillPrompt string) (*memory.Plan, error) {
@@ -104,6 +112,69 @@ func (p *Planner) Replan(ctx context.Context, state *memory.WorkingState, failRe
 
 	plan.Revision = state.Plan.Revision + 1
 	return plan, nil
+}
+
+// parsePlanWithSkills 解析包含 skills 字段的计划响应
+func parsePlanWithSkills(content string) (*PlanResult, error) {
+	content = strings.TrimSpace(content)
+
+	// Strip markdown code block wrappers
+	if strings.HasPrefix(content, "```json") {
+		content = strings.TrimPrefix(content, "```json")
+		content = strings.TrimSuffix(content, "```")
+		content = strings.TrimSpace(content)
+	} else if strings.HasPrefix(content, "```") {
+		content = strings.TrimPrefix(content, "```")
+		content = strings.TrimSuffix(content, "```")
+		content = strings.TrimSpace(content)
+	}
+
+	// 尝试带 skills 字段的完整格式
+	var fullResp struct {
+		Skills []string `json:"skills"`
+		Steps  []struct {
+			Description string `json:"description"`
+		} `json:"steps"`
+	}
+	if err := json.Unmarshal([]byte(content), &fullResp); err == nil && len(fullResp.Steps) > 0 {
+		plan := &memory.Plan{
+			Steps: make([]memory.PlanStep, len(fullResp.Steps)),
+		}
+		for i, s := range fullResp.Steps {
+			plan.Steps[i] = memory.PlanStep{
+				Index:       i,
+				Description: s.Description,
+				Status:      "pending",
+			}
+		}
+		return &PlanResult{Plan: plan, Skills: fullResp.Skills}, nil
+	}
+
+	// 尝试带 skills + 字符串数组步骤
+	var altResp struct {
+		Skills []string `json:"skills"`
+		Steps  []string `json:"steps"`
+	}
+	if err := json.Unmarshal([]byte(content), &altResp); err == nil && len(altResp.Steps) > 0 {
+		plan := &memory.Plan{
+			Steps: make([]memory.PlanStep, len(altResp.Steps)),
+		}
+		for i, s := range altResp.Steps {
+			plan.Steps[i] = memory.PlanStep{
+				Index:       i,
+				Description: s,
+				Status:      "pending",
+			}
+		}
+		return &PlanResult{Plan: plan, Skills: altResp.Skills}, nil
+	}
+
+	// 兜底：尝试不带 skills 的旧格式
+	plan, err := parsePlanResponse(content)
+	if err != nil {
+		return nil, err
+	}
+	return &PlanResult{Plan: plan, Skills: nil}, nil
 }
 
 type planResponse struct {

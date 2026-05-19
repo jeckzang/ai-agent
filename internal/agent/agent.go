@@ -124,42 +124,44 @@ func (a *Agent) Run(ctx context.Context, goal string) (string, error) {
 	state := memory.NewWorkingState(goal)
 	a.lastState = state
 
-	// Auto-match skills
-	matched := a.skillMgr.MatchSkills(goal)
-	a.skillMgr.ActivateMatched(matched)
-	skillPrompt := a.skillMgr.GetActivePrompt()
-
-	// 5. Call planner to create plan
-	plan, err := a.planner.CreatePlan(ctx, goal, skillPrompt)
+	// 5. Call planner with skill catalog (LLM decides which skills to use)
+	skillCatalog := a.skillMgr.GetSkillCatalog()
+	planResult, err := a.planner.CreatePlan(ctx, goal, skillCatalog)
 	if err != nil {
 		a.failTask(task, fmt.Sprintf("创建计划失败: %v", err))
 		return "", fmt.Errorf("creating plan: %w", err)
 	}
 
-	// 6. Set plan creation time and attach to state
+	// 6. Activate skills selected by LLM
+	if len(planResult.Skills) > 0 {
+		a.skillMgr.ActivateByNames(planResult.Skills)
+	}
+
+	// 7. Set plan creation time and attach to state
+	plan := planResult.Plan
 	plan.Created = time.Now()
 	state.SetPlan(plan)
 
-	// 7. Emit EventPlanCreated
+	// 8. Emit EventPlanCreated
 	a.emit(Event{
 		Type:    EventPlanCreated,
 		Message: "计划已创建",
 		Data:    plan,
 	})
 
-	// 8. Save plan JSON to task record
+	// 9. Save plan JSON to task record
 	planJSON, _ := json.Marshal(plan)
 	task.Plan = string(planJSON)
 	_ = a.store.SaveTask(task)
 
-	// 9. Execute plan
+	// 10. Execute plan
 	result, err := a.executePlan(ctx, state, tools)
 	if err != nil {
 		a.failTask(task, fmt.Sprintf("执行计划失败: %v", err))
 		return "", fmt.Errorf("executing plan: %w", err)
 	}
 
-	// 10. Mark task completed
+	// 11. Mark task completed
 	task.Status = "completed"
 	task.Result = result
 	task.FinishedAt = time.Now()
