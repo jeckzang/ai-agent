@@ -22,9 +22,13 @@ docker:
   output_max_size: 10240
 
 agent:
-  max_steps: 20
-  max_step_iters: 10
+  max_steps: 100
+  max_step_iters: 100
   max_replans: 3
 
 storage:
   db_path: "~/.ai-agent/data.db"
+
+skills:
+  dir: "~/.ai-agent/skills"
+  auto_match: true

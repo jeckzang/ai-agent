@@ -9,12 +9,19 @@ import (
 	"github.com/spf13/viper"
 )
 
+// SkillsConfig holds skill system settings.
+type SkillsConfig struct {
+	Dir       string `mapstructure:"dir"`
+	AutoMatch bool   `mapstructure:"auto_match"`
+}
+
 // Config is the top-level configuration struct.
 type Config struct {
 	LLM     LLMConfig     `mapstructure:"llm"`
 	Docker  DockerConfig  `mapstructure:"docker"`
 	Agent   AgentConfig   `mapstructure:"agent"`
 	Storage StorageConfig `mapstructure:"storage"`
+	Skills  SkillsConfig  `mapstructure:"skills"`
 }
 
 // LLMConfig holds LLM provider settings.
@@ -109,6 +116,9 @@ func Load() (*Config, error) {
 	// Expand ~ in DBPath
 	cfg.Storage.DBPath = expandHome(cfg.Storage.DBPath)
 
+	// Expand ~ in Skills.Dir
+	cfg.Skills.Dir = expandHome(cfg.Skills.Dir)
+
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
@@ -144,6 +154,10 @@ func setDefaults(v *viper.Viper) {
 
 	// Storage defaults
 	v.SetDefault("storage.db_path", "~/.ai-agent/data.db")
+
+	// Skills defaults
+	v.SetDefault("skills.dir", "~/.ai-agent/skills")
+	v.SetDefault("skills.auto_match", true)
 }
 
 // expandHome replaces a leading ~ with the user's home directory.
