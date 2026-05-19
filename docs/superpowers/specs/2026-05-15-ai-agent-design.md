@@ -179,6 +179,14 @@ Agent 引擎编排整个 Plan-and-Execute 流程。容器生命周期与 CLI 会
 2. 重新调用规划器，生成新的剩余计划。
 3. 继续执行（受 `max_replans` 约束）。
 
+### 规划器容错
+
+规划器解析 LLM 返回的计划时，支持以下容错：
+
+- **多格式兼容**：同时支持 `{"steps":[{"description":"..."}]}` 和 `{"steps":["...","..."]}` 两种格式。
+- **截断修复**：当 LLM 输出被 `max_tokens` 截断导致 JSON 不完整时，尝试从已有内容中提取完整的步骤。
+- **Markdown 剥离**：自动去除 ` ```json ` 代码块包裹。
+
 ### 步骤间上下文传递
 
 每个步骤的结果摘要写入 `WorkingState.StepResults`。下一个步骤开始时，此上下文包含在 prompt 中，让 LLM 知道已完成的工作和可用数据。
@@ -193,6 +201,8 @@ Ollama 提供兼容 OpenAI 的 `/api/chat` 接口，支持 function calling。�
 2. 将 `[]ToolDef` 转换为 Ollama 的 tools 字段。
 3. 解析 Ollama 响应，提取 tool_calls 或文本内容。
 4. 处理非流式响应（流式响应推迟到后续版本）。
+5. 禁用 thinking 模式（`think: false`），防止思考内容占用 token。
+6. 剥离 `<think>...</think>` 标签（兜底，防止模型不支持 think 参数时思考内容泄漏到输出）。
 
 ### Provider 注册机制
 
@@ -244,7 +254,7 @@ func NewProvider(name string, cfg ProviderConfig) (LLMProvider, error) {
 | image | `ubuntu:22.04` | 容器基础镜像 |
 | workdir | `/workspace` | 容器内工作目录 |
 | host_mount | （空） | 宿主机挂载目录（空则不挂载） |
-| network | `none` | 容器网络模式 |
+| network | `bridge` | 容器网络模式 |
 | memory | `512m` | 内存限制 |
 | cpu | `1.0` | CPU 限制 |
 | command_timeout | 60s | 单条命令超时 |
@@ -368,6 +378,16 @@ Model: ollama/qwen2.5:14b | Docker: ubuntu:22.04
 |------|------|
 | `--debug` | 启用调试模式，打印发送给 LLM 的完整 messages 和返回的 response |
 
+### 斜杠命令
+
+交互模式下支持 `/<命令>` 格式的内置命令：
+
+| 命令 | 用途 |
+|------|------|
+| `/记忆` 或 `/memory` | 查看当前记忆状态（工作记忆 + 最近历史任务） |
+| `/帮助` 或 `/help` | 显示可用命令列表 |
+| `/退出` 或 `/quit` 或 `/exit` | 退出程序 |
+
 ### 子命令
 
 | 命令 | 用途 |
@@ -404,10 +424,10 @@ llm:
 
 docker:
   host: ""                # 留空则自动检测（支持 Colima/Rancher/Podman）
-  image: "ubuntu:22.04"
+  image: "ubuntu:24.04"
   workdir: "/workspace"
   host_mount: ""
-  network: "none"
+  network: "bridge"
   memory: "512m"
   cpu: 1.0
   command_timeout: 60
