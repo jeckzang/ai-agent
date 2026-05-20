@@ -196,7 +196,11 @@ func runTask(parentCtx context.Context, ag *agent.Agent, rl *readline.Instance, 
 
 	// 通知主循环：任务开始
 	setTaskState(true, taskCancel)
-	defer setTaskState(false, nil)
+	defer func() {
+		setTaskState(false, nil)
+		// 任务结束后刷新 readline 提示符，修复终端状态
+		rl.Refresh()
+	}()
 
 	// 判断是新任务还是继续中断的任务
 	var result string
