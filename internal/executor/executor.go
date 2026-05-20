@@ -23,20 +23,25 @@ const stepSystemPrompt = `你是一个任务执行助手。你正在执行一个
 5. 如果确定无法完成步骤，回复以 "STEP_FAILED:" 开头，说明原因。`
 
 type Executor struct {
-	provider     llm.Provider
-	tools        []tool.Tool
-	maxIters     int
-	conversation *memory.Conversation
-	skillPrompt  string
+	provider             llm.Provider
+	tools                []tool.Tool
+	maxIters             int
+	maxConsecutiveErrors int
+	conversation         *memory.Conversation
+	skillPrompt          string
 }
 
-func New(provider llm.Provider, tools []tool.Tool, maxIters int, skillPrompt string) *Executor {
+func New(provider llm.Provider, tools []tool.Tool, maxIters int, maxConsecutiveErrors int, skillPrompt string) *Executor {
+	if maxConsecutiveErrors <= 0 {
+		maxConsecutiveErrors = 5
+	}
 	return &Executor{
-		provider:     provider,
-		tools:        tools,
-		maxIters:     maxIters,
-		conversation: memory.NewConversation(50),
-		skillPrompt:  skillPrompt,
+		provider:             provider,
+		tools:                tools,
+		maxIters:             maxIters,
+		maxConsecutiveErrors: maxConsecutiveErrors,
+		conversation:         memory.NewConversation(50),
+		skillPrompt:          skillPrompt,
 	}
 }
 
@@ -78,7 +83,6 @@ func (e *Executor) ExecuteStep(ctx context.Context, state *memory.WorkingState) 
 
 	// ReAct loop
 	consecutiveErrors := 0
-	maxConsecutiveErrors := 5 // 连续 5 次工具调用失败则提前终止
 
 	for i := 0; i < e.maxIters; i++ {
 		resp, err := e.provider.Chat(ctx, e.conversation.GetMessages(), toolDefs)
@@ -153,8 +157,8 @@ func (e *Executor) ExecuteStep(ctx context.Context, state *memory.WorkingState) 
 		}
 
 		// 连续多次失败，提前终止
-		if consecutiveErrors >= maxConsecutiveErrors {
-			return fmt.Sprintf("连续 %d 次执行失败，提前终止步骤", maxConsecutiveErrors), false, nil
+		if consecutiveErrors >= e.maxConsecutiveErrors {
+			return fmt.Sprintf("连续 %d 次执行失败，提前终止步骤", e.maxConsecutiveErrors), false, nil
 		}
 	}
 

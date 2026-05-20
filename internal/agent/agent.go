@@ -201,7 +201,7 @@ func (a *Agent) executePlan(ctx context.Context, state *memory.WorkingState, too
 		})
 
 		// Create new executor per step
-		exec := executor.New(a.provider, tools, a.cfg.Agent.MaxStepIters, skillPrompt)
+		exec := executor.New(a.provider, tools, a.cfg.Agent.MaxStepIters, a.cfg.Agent.MaxConsecutiveErrors, skillPrompt)
 
 		// Execute step
 		result, success, err := exec.ExecuteStep(ctx, state)
