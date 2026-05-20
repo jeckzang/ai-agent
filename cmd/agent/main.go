@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -164,15 +165,63 @@ func main() {
 			continue
 		}
 
-		result, err := ag.Run(ctx, input)
-		if err != nil {
-			errorColor.Printf("❌ 错误: %v\n", err)
-			continue
-		}
-
-		resultColor.Printf("📝 最终结果:\n")
-		fmt.Println(result)
+		// 执行任务（支持 ESC 中断）
+		runTask(ctx, ag, rl, input)
 	}
+}
+
+// runTask 执行任务，支持 ESC 中断和中断后继续
+func runTask(parentCtx context.Context, ag *agent.Agent, rl *readline.Instance, input string) {
+	// 创建可取消的 context
+	taskCtx, taskCancel := context.WithCancel(parentCtx)
+	defer taskCancel()
+
+	// 启动 ESC 监听（通过设置 readline 的中断处理）
+	done := make(chan struct{})
+	go func() {
+		// 监听 stdin 的 ESC 字符（0x1b）
+		buf := make([]byte, 1)
+		for {
+			select {
+			case <-done:
+				return
+			default:
+				n, err := os.Stdin.Read(buf)
+				if err != nil || n == 0 {
+					continue
+				}
+				if buf[0] == 0x1b { // ESC
+					toolColor.Printf("\n⏸ 任务中断中...\n")
+					taskCancel()
+					return
+				}
+			}
+		}
+	}()
+
+	// 判断是新任务还是继续中断的任务
+	var result string
+	var err error
+
+	if ag.IsInterrupted() {
+		result, err = ag.Continue(taskCtx, input)
+	} else {
+		result, err = ag.Run(taskCtx, input)
+	}
+
+	close(done)
+
+	if err != nil {
+		if errors.Is(err, agent.ErrTaskInterrupted) {
+			toolColor.Println("⏸ 任务已中断。输入新指令可以继续或切换任务。")
+			return
+		}
+		errorColor.Printf("❌ 错误: %v\n", err)
+		return
+	}
+
+	resultColor.Printf("📝 最终结果:\n")
+	fmt.Println(result)
 }
 
 func handleSlashCommand(input string, ag *agent.Agent) {

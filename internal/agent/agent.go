@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -54,10 +55,14 @@ type Agent struct {
 	store       *memory.Store
 	planner     *planner.Planner
 	onEvent     EventHandler
-	containerID string             // 容器在 Start 时创建，整个会话复用
+	containerID string               // 容器在 Start 时创建，整个会话复用
 	lastState   *memory.WorkingState // 最近一次任务的工作记忆
 	skillMgr    *skill.SkillManager
+	interrupted bool                 // 上次任务是否被中断
 }
+
+// ErrTaskInterrupted 表示任务被用户中断（ESC）
+var ErrTaskInterrupted = errors.New("task interrupted by user")
 
 // New creates a new Agent instance with the given dependencies.
 func New(cfg *config.Config, provider llm.Provider, runtime *docker.Runtime, store *memory.Store, skillMgr *skill.SkillManager) *Agent {
@@ -157,6 +162,13 @@ func (a *Agent) Run(ctx context.Context, goal string) (string, error) {
 	// 10. Execute plan
 	result, err := a.executePlan(ctx, state, tools)
 	if err != nil {
+		if errors.Is(err, ErrTaskInterrupted) {
+			a.interrupted = true
+			task.Status = "interrupted"
+			task.FinishedAt = time.Now()
+			_ = a.store.SaveTask(task)
+			return "", ErrTaskInterrupted
+		}
 		a.failTask(task, fmt.Sprintf("执行计划失败: %v", err))
 		return "", fmt.Errorf("executing plan: %w", err)
 	}
@@ -186,6 +198,13 @@ func (a *Agent) executePlan(ctx context.Context, state *memory.WorkingState, too
 	skillPrompt := a.skillMgr.GetActivePrompt()
 
 	for {
+		// 检查是否被中断
+		select {
+		case <-ctx.Done():
+			return "", ErrTaskInterrupted
+		default:
+		}
+
 		// Get current step
 		step := state.GetCurrentStep()
 		if step == nil {
@@ -206,6 +225,10 @@ func (a *Agent) executePlan(ctx context.Context, state *memory.WorkingState, too
 		// Execute step
 		result, success, err := exec.ExecuteStep(ctx, state)
 		if err != nil {
+			// 中断检测
+			if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
+				return "", ErrTaskInterrupted
+			}
 			return "", fmt.Errorf("step %d execution error: %w", step.Index+1, err)
 		}
 
@@ -356,4 +379,101 @@ func (a *Agent) GetStore() *memory.Store {
 // GetSkillManager returns the skill manager (for slash commands).
 func (a *Agent) GetSkillManager() *skill.SkillManager {
 	return a.skillMgr
+}
+
+// IsInterrupted returns whether the last task was interrupted by user.
+func (a *Agent) IsInterrupted() bool {
+	return a.interrupted
+}
+
+// Continue takes user's follow-up instruction after an interruption,
+// sends it along with the current task state to LLM for decision:
+// either continue the previous task or replan.
+func (a *Agent) Continue(ctx context.Context, userInstruction string) (string, error) {
+	if !a.interrupted || a.lastState == nil {
+		// 没有被中断的任务，当作新任务处理
+		return a.Run(ctx, userInstruction)
+	}
+
+	a.interrupted = false
+
+	// 构建决策 prompt：将之前的任务状态和用户新指令发给 LLM
+	decisionPrompt := `你是一个任务决策助手。用户之前有一个正在执行的任务被中断了，现在用户给出了新的指令。
+
+请根据之前的任务状态和用户新指令，决定下一步操作。
+
+严格按以下 JSON 格式返回，不要包含其他内容：
+{"action":"continue"} 表示继续执行之前的任务（从中断处继续）
+{"action":"replan","goal":"新的任务目标"} 表示放弃之前的计划，用新目标重新规划
+{"action":"new","goal":"新的任务目标"} 表示之前的任务无关，开始一个全新的任务`
+
+	userMsg := fmt.Sprintf("## 之前的任务状态\n\n%s\n\n## 用户新指令\n\n%s", a.lastState.Summary(), userInstruction)
+
+	messages := []llm.Message{
+		{Role: llm.RoleSystem, Content: decisionPrompt},
+		{Role: llm.RoleUser, Content: userMsg},
+	}
+
+	resp, err := a.provider.Chat(ctx, messages, nil)
+	if err != nil {
+		// LLM 调用失败，当作新任务
+		return a.Run(ctx, userInstruction)
+	}
+
+	// 解析决策
+	content := strings.TrimSpace(resp.Content)
+	// 去掉可能的 markdown 包裹
+	if strings.HasPrefix(content, "```") {
+		content = strings.TrimPrefix(content, "```json")
+		content = strings.TrimPrefix(content, "```")
+		content = strings.TrimSuffix(content, "```")
+		content = strings.TrimSpace(content)
+	}
+
+	var decision struct {
+		Action string `json:"action"`
+		Goal   string `json:"goal"`
+	}
+	if err := json.Unmarshal([]byte(content), &decision); err != nil {
+		// 解析失败，当作新任务
+		return a.Run(ctx, userInstruction)
+	}
+
+	switch decision.Action {
+	case "continue":
+		// 从中断处继续执行
+		a.emit(Event{Type: EventReplan, Message: "继续执行之前的任务..."})
+		shellTool := shell.New(a.runtime, a.containerID)
+		tools := []tool.Tool{shellTool}
+		result, err := a.executePlan(ctx, a.lastState, tools)
+		if err != nil {
+			if errors.Is(err, ErrTaskInterrupted) {
+				a.interrupted = true
+				return "", ErrTaskInterrupted
+			}
+			return "", err
+		}
+		return result, nil
+
+	case "replan":
+		// 用新目标重新规划
+		goal := decision.Goal
+		if goal == "" {
+			goal = userInstruction
+		}
+		a.emit(Event{Type: EventReplan, Message: "根据新指令重新规划..."})
+		return a.Run(ctx, goal)
+
+	case "new":
+		// 全新任务
+		goal := decision.Goal
+		if goal == "" {
+			goal = userInstruction
+		}
+		return a.Run(ctx, goal)
+
+	default:
+		// 未知决策，当作新任务
+		return a.Run(ctx, userInstruction)
+	}
 }
