@@ -75,11 +75,8 @@ func (r *Runtime) CreateContainer(ctx context.Context, extraBinds ...string) (st
 		return "", fmt.Errorf("parsing memory limit: %w", err)
 	}
 
-	// 构建环境变量列表
-	var envList []string
-	for k, v := range r.cfg.Env {
-		envList = append(envList, fmt.Sprintf("%s=%s", k, v))
-	}
+	// 构建环境变量列表（viper 会将 key 转小写，这里还原为大写）
+	envList := buildEnvList(r.cfg.Env)
 
 	containerCfg := &container.Config{
 		Image:      r.cfg.Image,
@@ -131,10 +128,7 @@ func (r *Runtime) Exec(ctx context.Context, containerID string, command string, 
 	}
 
 	// 构建环境变量列表（确保 exec 时也能访问）
-	var envList []string
-	for k, v := range r.cfg.Env {
-		envList = append(envList, fmt.Sprintf("%s=%s", k, v))
-	}
+	envList := buildEnvList(r.cfg.Env)
 
 	execCreateResult, err := r.client.ExecCreate(ctx, containerID, client.ExecCreateOptions{
 		Cmd:          []string{"sh", "-c", command},
@@ -276,4 +270,17 @@ func detectDockerHost() string {
 	}
 
 	return ""
+}
+
+// buildEnvList 将 config 中的 env map 转为 Docker 的 []string 格式
+// 注意：viper 解析 YAML 时会将 map key 转为小写，这里还原为大写（环境变量惯例）
+func buildEnvList(env map[string]string) []string {
+	if len(env) == 0 {
+		return nil
+	}
+	list := make([]string, 0, len(env))
+	for k, v := range env {
+		list = append(list, fmt.Sprintf("%s=%s", strings.ToUpper(k), v))
+	}
+	return list
 }
