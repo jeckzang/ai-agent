@@ -152,6 +152,7 @@ func (m *SkillManager) GetActivePrompt() string {
    - 或 apt-get install 包名
    安装后再执行技能中描述的操作流程。
 4. 严格按照技能中描述的命令格式和工作流程执行，不要自己发明替代方案。
+5. 每个技能的脚本和资源文件已挂载到容器的 /workspace/skills/<技能名>/ 目录下，可直接引用。
 
 `
 	return header + strings.Join(parts, "\n\n")

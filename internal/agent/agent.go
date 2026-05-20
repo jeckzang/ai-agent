@@ -82,8 +82,19 @@ func (a *Agent) SetEventHandler(handler EventHandler) {
 }
 
 // Start creates the Docker container for the session. Must be called before Run.
+// Mounts skill directories into the container for scripts access.
 func (a *Agent) Start(ctx context.Context) error {
-	containerID, err := a.runtime.CreateContainer(ctx)
+	// 收集需要挂载的 skill 目录
+	var extraBinds []string
+	for _, s := range a.skillMgr.ListSkills() {
+		if s.Path != "" {
+			// 挂载 skill 目录到容器内 /workspace/skills/<name>/
+			containerPath := fmt.Sprintf("/workspace/skills/%s", s.Name)
+			extraBinds = append(extraBinds, fmt.Sprintf("%s:%s:ro", s.Path, containerPath))
+		}
+	}
+
+	containerID, err := a.runtime.CreateContainer(ctx, extraBinds...)
 	if err != nil {
 		return fmt.Errorf("creating container: %w", err)
 	}

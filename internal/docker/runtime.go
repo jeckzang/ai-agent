@@ -68,7 +68,8 @@ func NewRuntime(cfg config.DockerConfig) (*Runtime, error) {
 }
 
 // CreateContainer creates and starts a new container, returning its ID.
-func (r *Runtime) CreateContainer(ctx context.Context) (string, error) {
+// extraBinds allows mounting additional host directories (e.g. skills dir).
+func (r *Runtime) CreateContainer(ctx context.Context, extraBinds ...string) (string, error) {
 	memory, err := parseMemory(r.cfg.Memory)
 	if err != nil {
 		return "", fmt.Errorf("parsing memory limit: %w", err)
@@ -88,9 +89,15 @@ func (r *Runtime) CreateContainer(ctx context.Context) (string, error) {
 		NetworkMode: container.NetworkMode(r.cfg.Network),
 	}
 
+	// 收集所有 bind mounts
+	var binds []string
 	if r.cfg.HostMount != "" {
-		bind := fmt.Sprintf("%s:%s", r.cfg.HostMount, r.cfg.Workdir)
-		hostCfg.Binds = []string{bind}
+		binds = append(binds, fmt.Sprintf("%s:%s", r.cfg.HostMount, r.cfg.Workdir))
+	}
+	binds = append(binds, extraBinds...)
+
+	if len(binds) > 0 {
+		hostCfg.Binds = binds
 	}
 
 	createResult, err := r.client.ContainerCreate(ctx, client.ContainerCreateOptions{
