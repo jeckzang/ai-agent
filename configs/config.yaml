@@ -15,14 +15,15 @@ docker:
   host: ""                # Docker socket 地址，留空则自动检测（支持 Colima/Rancher/Podman）
   image: "ai-agent-stock:latest"
   workdir: "/workspace"
-  host_mount: ""
+  host_mount: "/Users/zhangzhen/sources/open-source/ai-agent/workspace"
   network: "bridge"
   memory: "512m"
   cpu: 1.0
   command_timeout: 60
   output_max_size: 10240
   env:                    # 注入容器的环境变量（API key、鉴权信息等）
-    # OPENAI_API_KEY: "sk-xxx"
+    EASTMONEY_APIKEY: "YOUR_API_KEY_HERE"
+    MX_APIKEY: "YOUR_API_KEY_HERE"
     # BROWSERBASE_API_KEY: "xxx"
     # HTTP_PROXY: "http://proxy:8080"
 
