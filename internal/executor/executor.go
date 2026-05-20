@@ -83,6 +83,9 @@ func (e *Executor) ExecuteStep(ctx context.Context, state *memory.WorkingState) 
 
 	// ReAct loop
 	consecutiveErrors := 0
+	lastToolCall := ""     // 上一次的 tool call 参数
+	repeatCount := 0       // 相同命令重复次数
+	maxRepeat := 3         // 相同命令最多重复 3 次
 
 	for i := 0; i < e.maxIters; i++ {
 		resp, err := e.provider.Chat(ctx, e.conversation.GetMessages(), toolDefs)
@@ -103,6 +106,33 @@ func (e *Executor) ExecuteStep(ctx context.Context, state *memory.WorkingState) 
 				return reason, false, nil
 			}
 			return content, true, nil
+		}
+
+		// 检测重复命令
+		currentToolCall := formatToolCalls(resp.ToolCalls)
+		if currentToolCall == lastToolCall {
+			repeatCount++
+			if repeatCount >= maxRepeat {
+				// 告知 LLM 重复执行无效，强制注入提示
+				e.conversation.Add(llm.Message{
+					Role:      llm.RoleAssistant,
+					Content:   resp.Content,
+					ToolCalls: resp.ToolCalls,
+				})
+				e.conversation.Add(llm.Message{
+					Role:       llm.RoleTool,
+					Content:    fmt.Sprintf("SYSTEM: 你已连续 %d 次执行相同的命令且都失败了。请换一种方法，或回复 STEP_FAILED: 说明无法完成的原因。不要再重复相同的命令。", repeatCount),
+					ToolCallID: resp.ToolCalls[0].ID,
+				})
+				consecutiveErrors++
+				if consecutiveErrors >= e.maxConsecutiveErrors {
+					return fmt.Sprintf("连续 %d 次执行失败（包含重复命令），提前终止步骤", consecutiveErrors), false, nil
+				}
+				continue
+			}
+		} else {
+			lastToolCall = currentToolCall
+			repeatCount = 1
 		}
 
 		// Tool calls present
@@ -199,4 +229,13 @@ func (e *Executor) FormatStepCommands() string {
 
 	data, _ := json.Marshal(commands)
 	return string(data)
+}
+
+// formatToolCalls 将 tool calls 序列化为字符串，用于重复检测
+func formatToolCalls(calls []llm.ToolCall) string {
+	var parts []string
+	for _, tc := range calls {
+		parts = append(parts, tc.Name+":"+string(tc.Args))
+	}
+	return strings.Join(parts, "|")
 }
