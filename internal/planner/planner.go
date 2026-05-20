@@ -234,7 +234,76 @@ func parsePlanResponse(content string) (*memory.Plan, error) {
 		return plan, nil
 	}
 
+	// 兜底：处理 malformed JSON（重复 description key 的情况）
+	// 如 {"steps":[{"description":"A","description":"B","description":"C"}]}
+	// 用正则提取所有 "description":"..." 的值
+	plan := extractDescriptionsFromRaw(content)
+	if plan != nil {
+		return plan, nil
+	}
+
 	return nil, fmt.Errorf("failed to parse plan response: unrecognized format")
+}
+
+// extractDescriptionsFromRaw 从可能 malformed 的 JSON 中提取所有 description 值
+func extractDescriptionsFromRaw(content string) *memory.Plan {
+	// 匹配所有 "description":"..." 或 "description": "..."
+	var descriptions []string
+	remaining := content
+	for {
+		idx := strings.Index(remaining, `"description"`)
+		if idx == -1 {
+			break
+		}
+		remaining = remaining[idx+len(`"description"`):]
+
+		// 跳过 : 和空格
+		remaining = strings.TrimLeft(remaining, ": \t")
+
+		// 找引号包裹的值
+		if len(remaining) == 0 || remaining[0] != '"' {
+			continue
+		}
+		remaining = remaining[1:] // skip opening quote
+
+		// 找闭合引号（跳过转义）
+		valueEnd := -1
+		for i := 0; i < len(remaining); i++ {
+			if remaining[i] == '\\' {
+				i++
+				continue
+			}
+			if remaining[i] == '"' {
+				valueEnd = i
+				break
+			}
+		}
+		if valueEnd == -1 {
+			break
+		}
+
+		desc := remaining[:valueEnd]
+		if desc != "" {
+			descriptions = append(descriptions, desc)
+		}
+		remaining = remaining[valueEnd+1:]
+	}
+
+	if len(descriptions) <= 1 {
+		return nil // 只有 0 或 1 个，不算 malformed
+	}
+
+	plan := &memory.Plan{
+		Steps: make([]memory.PlanStep, len(descriptions)),
+	}
+	for i, d := range descriptions {
+		plan.Steps[i] = memory.PlanStep{
+			Index:       i,
+			Description: d,
+			Status:      "pending",
+		}
+	}
+	return plan
 }
 
 // tryFixTruncatedPlan 尝试修复被截断的 JSON 计划

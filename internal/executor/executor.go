@@ -126,7 +126,7 @@ func (e *Executor) ExecuteStep(ctx context.Context, state *memory.WorkingState) 
 				})
 				consecutiveErrors++
 				if consecutiveErrors >= e.maxConsecutiveErrors {
-					return fmt.Sprintf("连续 %d 次执行失败（包含重复命令），提前终止步骤", consecutiveErrors), false, nil
+					return fmt.Sprintf("连续 %d 次执行失败（包含重复命令），提前终止步骤。\n最后执行的命令: %s", consecutiveErrors, lastToolCall), false, nil
 				}
 				continue
 			}
@@ -188,7 +188,8 @@ func (e *Executor) ExecuteStep(ctx context.Context, state *memory.WorkingState) 
 
 		// 连续多次失败，提前终止
 		if consecutiveErrors >= e.maxConsecutiveErrors {
-			return fmt.Sprintf("连续 %d 次执行失败，提前终止步骤", e.maxConsecutiveErrors), false, nil
+			lastErr := e.getLastToolError()
+			return fmt.Sprintf("连续 %d 次执行失败，提前终止步骤。\n最后的错误: %s", e.maxConsecutiveErrors, lastErr), false, nil
 		}
 	}
 
@@ -238,4 +239,21 @@ func formatToolCalls(calls []llm.ToolCall) string {
 		parts = append(parts, tc.Name+":"+string(tc.Args))
 	}
 	return strings.Join(parts, "|")
+}
+
+// getLastToolError 从对话历史中提取最近一次 tool 返回的错误信息
+func (e *Executor) getLastToolError() string {
+	messages := e.conversation.GetMessages()
+	for i := len(messages) - 1; i >= 0; i-- {
+		msg := messages[i]
+		if msg.Role == llm.RoleTool && msg.Content != "" {
+			// 截取前 300 字符避免过长
+			content := msg.Content
+			if len(content) > 300 {
+				content = content[:300] + "..."
+			}
+			return content
+		}
+	}
+	return "未知错误"
 }
