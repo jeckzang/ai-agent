@@ -41,9 +41,16 @@ RUN pip3 install --break-system-packages --no-cache-dir \
     beautifulsoup4 \
     lxml
 
-# agent-browser（AI 浏览器自动化）
+# agent-browser + Chromium（支持 ARM64/AMD64）
+# 使用 Playwright 安装 Chromium（官方支持 ARM64），然后配置 agent-browser 使用它
 RUN npm install -g agent-browser \
-    && npx playwright install --with-deps chromium
+    && npx playwright install --with-deps chromium \
+    && CHROMIUM_PATH=$(find /root/.cache/ms-playwright -name "chrome" -type f | head -1) \
+    && echo "Chromium installed at: $CHROMIUM_PATH" \
+    && ln -sf "$CHROMIUM_PATH" /usr/local/bin/chromium
+
+# 配置 agent-browser 使用 Playwright 的 Chromium
+ENV AGENT_BROWSER_EXECUTABLE_PATH=/usr/local/bin/chromium
 
 WORKDIR /workspace
 CMD ["sleep", "infinity"]
