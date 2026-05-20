@@ -42,15 +42,16 @@ type ProviderConfig struct {
 
 // DockerConfig holds Docker sandbox settings.
 type DockerConfig struct {
-	Host           string  `mapstructure:"host"`             // Docker daemon socket (e.g. unix:///Users/xxx/.colima/default/docker.sock)
-	Image          string  `mapstructure:"image"`
-	Workdir        string  `mapstructure:"workdir"`
-	HostMount      string  `mapstructure:"host_mount"`
-	Network        string  `mapstructure:"network"`
-	Memory         string  `mapstructure:"memory"`
-	CPU            float64 `mapstructure:"cpu"`
-	CommandTimeout int     `mapstructure:"command_timeout"` // seconds
-	OutputMaxSize  int     `mapstructure:"output_max_size"`
+	Host           string            `mapstructure:"host"`             // Docker daemon socket (e.g. unix:///Users/xxx/.colima/default/docker.sock)
+	Image          string            `mapstructure:"image"`
+	Workdir        string            `mapstructure:"workdir"`
+	HostMount      string            `mapstructure:"host_mount"`
+	Network        string            `mapstructure:"network"`
+	Memory         string            `mapstructure:"memory"`
+	CPU            float64           `mapstructure:"cpu"`
+	CommandTimeout int               `mapstructure:"command_timeout"` // seconds
+	OutputMaxSize  int               `mapstructure:"output_max_size"`
+	Env            map[string]string `mapstructure:"env"`             // 注入容器的环境变量（API key 等）
 }
 
 // AgentConfig holds agent behavior settings.

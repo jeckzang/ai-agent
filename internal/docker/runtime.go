@@ -75,10 +75,17 @@ func (r *Runtime) CreateContainer(ctx context.Context, extraBinds ...string) (st
 		return "", fmt.Errorf("parsing memory limit: %w", err)
 	}
 
+	// 构建环境变量列表
+	var envList []string
+	for k, v := range r.cfg.Env {
+		envList = append(envList, fmt.Sprintf("%s=%s", k, v))
+	}
+
 	containerCfg := &container.Config{
 		Image:      r.cfg.Image,
 		Cmd:        []string{"sleep", "infinity"},
 		WorkingDir: r.cfg.Workdir,
+		Env:        envList,
 	}
 
 	hostCfg := &container.HostConfig{

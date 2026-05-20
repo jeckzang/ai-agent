@@ -21,13 +21,17 @@ docker:
   cpu: 1.0
   command_timeout: 60
   output_max_size: 10240
+  env:                    # 注入容器的环境变量（API key、鉴权信息等）
+    # OPENAI_API_KEY: "sk-xxx"
+    # BROWSERBASE_API_KEY: "xxx"
+    # HTTP_PROXY: "http://proxy:8080"
 
 agent:
   max_steps: 20
   max_step_iters: 50
   max_replans: 3
-  max_consecutive_errors: 5     # 连续失败次数上限，达到后提前终止当前步骤
-  debug_truncate: 500             # debug 日志截断长度，0 表示不截断，如 500 则超过 500 字符截断
+  max_consecutive_errors: 5    # 连续失败次数上限，达到后提前终止当前步骤
+  debug_truncate: 0             # debug 日志截断长度，0 表示不截断，如 500 则超过 500 字符截断
 
 storage:
   db_path: "~/.ai-agent/data.db"
