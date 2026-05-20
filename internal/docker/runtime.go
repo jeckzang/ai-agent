@@ -130,11 +130,18 @@ func (r *Runtime) Exec(ctx context.Context, containerID string, command string, 
 		workdir = r.cfg.Workdir
 	}
 
+	// 构建环境变量列表（确保 exec 时也能访问）
+	var envList []string
+	for k, v := range r.cfg.Env {
+		envList = append(envList, fmt.Sprintf("%s=%s", k, v))
+	}
+
 	execCreateResult, err := r.client.ExecCreate(ctx, containerID, client.ExecCreateOptions{
 		Cmd:          []string{"sh", "-c", command},
 		WorkingDir:   workdir,
 		AttachStdout: true,
 		AttachStderr: true,
+		Env:          envList,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("creating exec: %w", err)
