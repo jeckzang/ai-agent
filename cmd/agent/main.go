@@ -118,15 +118,30 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	// taskCancel 用于中断当前任务（Ctrl+C 时触发）
+	var taskCancel context.CancelFunc
+	var taskRunning bool
+
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
-		<-sigCh
-		fmt.Println()
-		infoColor.Println("正在清理执行环境...")
-		ag.Stop()
-		cancel()
-		os.Exit(0)
+		for sig := range sigCh {
+			if taskRunning && taskCancel != nil {
+				// 任务执行中：Ctrl+C 中断当前任务
+				toolColor.Printf("\n⏸ 任务中断中...\n")
+				taskCancel()
+			} else {
+				// 等待输入时：Ctrl+C 退出程序
+				if sig == syscall.SIGTERM {
+					fmt.Println()
+					infoColor.Println("正在清理执行环境...")
+					ag.Stop()
+					cancel()
+					os.Exit(0)
+				}
+				// SIGINT at prompt — readline handles it (shows ^C and new prompt)
+			}
+		}
 	}()
 
 	// 10. Create readline instance
@@ -165,39 +180,23 @@ func main() {
 			continue
 		}
 
-		// 执行任务（支持 ESC 中断）
-		runTask(ctx, ag, rl, input)
+		// 执行任务（支持 Ctrl+C 中断）
+		runTask(ctx, ag, rl, input, func(running bool, cancel context.CancelFunc) {
+			taskRunning = running
+			taskCancel = cancel
+		})
 	}
 }
 
-// runTask 执行任务，支持 ESC 中断和中断后继续
-func runTask(parentCtx context.Context, ag *agent.Agent, rl *readline.Instance, input string) {
+// runTask 执行任务，支持 Ctrl+C 中断和中断后继续
+func runTask(parentCtx context.Context, ag *agent.Agent, rl *readline.Instance, input string, setTaskState func(running bool, cancel context.CancelFunc)) {
 	// 创建可取消的 context
 	taskCtx, taskCancel := context.WithCancel(parentCtx)
 	defer taskCancel()
 
-	// 启动 ESC 监听（通过设置 readline 的中断处理）
-	done := make(chan struct{})
-	go func() {
-		// 监听 stdin 的 ESC 字符（0x1b）
-		buf := make([]byte, 1)
-		for {
-			select {
-			case <-done:
-				return
-			default:
-				n, err := os.Stdin.Read(buf)
-				if err != nil || n == 0 {
-					continue
-				}
-				if buf[0] == 0x1b { // ESC
-					toolColor.Printf("\n⏸ 任务中断中...\n")
-					taskCancel()
-					return
-				}
-			}
-		}
-	}()
+	// 通知主循环：任务开始
+	setTaskState(true, taskCancel)
+	defer setTaskState(false, nil)
 
 	// 判断是新任务还是继续中断的任务
 	var result string
@@ -208,8 +207,6 @@ func runTask(parentCtx context.Context, ag *agent.Agent, rl *readline.Instance, 
 	} else {
 		result, err = ag.Run(taskCtx, input)
 	}
-
-	close(done)
 
 	if err != nil {
 		if errors.Is(err, agent.ErrTaskInterrupted) {
