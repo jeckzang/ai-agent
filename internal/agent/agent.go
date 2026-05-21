@@ -82,8 +82,14 @@ func (a *Agent) SetEventHandler(handler EventHandler) {
 }
 
 // Start creates the Docker container for the session. Must be called before Run.
-// Mounts skill directories into the container for scripts access.
+// Loads .env file and mounts skill directories into the container.
 func (a *Agent) Start(ctx context.Context) error {
+	// 加载 ~/.ai-agent/.env 环境变量
+	envVars, err := config.LoadEnvFile()
+	if err != nil {
+		return fmt.Errorf("loading .env file: %w", err)
+	}
+
 	// 收集需要挂载的 skill 目录
 	var extraBinds []string
 	for _, s := range a.skillMgr.ListSkills() {
@@ -94,7 +100,7 @@ func (a *Agent) Start(ctx context.Context) error {
 		}
 	}
 
-	containerID, err := a.runtime.CreateContainer(ctx, extraBinds...)
+	containerID, err := a.runtime.CreateContainer(ctx, envVars, extraBinds...)
 	if err != nil {
 		return fmt.Errorf("creating container: %w", err)
 	}

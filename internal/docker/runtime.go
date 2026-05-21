@@ -69,20 +69,18 @@ func NewRuntime(cfg config.DockerConfig) (*Runtime, error) {
 
 // CreateContainer creates and starts a new container, returning its ID.
 // extraBinds allows mounting additional host directories (e.g. skills dir).
-func (r *Runtime) CreateContainer(ctx context.Context, extraBinds ...string) (string, error) {
+// envVars are environment variables to inject into the container (KEY=VALUE format).
+func (r *Runtime) CreateContainer(ctx context.Context, envVars []string, extraBinds ...string) (string, error) {
 	memory, err := parseMemory(r.cfg.Memory)
 	if err != nil {
 		return "", fmt.Errorf("parsing memory limit: %w", err)
 	}
 
-	// 构建环境变量列表（viper 会将 key 转小写，这里还原为大写）
-	envList := buildEnvList(r.cfg.Env)
-
 	containerCfg := &container.Config{
 		Image:      r.cfg.Image,
 		Cmd:        []string{"sleep", "infinity"},
 		WorkingDir: r.cfg.Workdir,
-		Env:        envList,
+		Env:        envVars,
 	}
 
 	hostCfg := &container.HostConfig{
@@ -266,17 +264,4 @@ func detectDockerHost() string {
 	}
 
 	return ""
-}
-
-// buildEnvList 将 config 中的 env map 转为 Docker 的 []string 格式
-// 注意：viper 解析 YAML 时会将 map key 转为小写，这里还原为大写（环境变量惯例）
-func buildEnvList(env map[string]string) []string {
-	if len(env) == 0 {
-		return nil
-	}
-	list := make([]string, 0, len(env))
-	for k, v := range env {
-		list = append(list, fmt.Sprintf("%s=%s", strings.ToUpper(k), v))
-	}
-	return list
 }

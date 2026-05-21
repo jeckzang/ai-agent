@@ -42,16 +42,15 @@ type ProviderConfig struct {
 
 // DockerConfig holds Docker sandbox settings.
 type DockerConfig struct {
-	Host           string            `mapstructure:"host"`             // Docker daemon socket (e.g. unix:///Users/xxx/.colima/default/docker.sock)
-	Image          string            `mapstructure:"image"`
-	Workdir        string            `mapstructure:"workdir"`
-	HostMount      string            `mapstructure:"host_mount"`
-	Network        string            `mapstructure:"network"`
-	Memory         string            `mapstructure:"memory"`
-	CPU            float64           `mapstructure:"cpu"`
-	CommandTimeout int               `mapstructure:"command_timeout"` // seconds
-	OutputMaxSize  int               `mapstructure:"output_max_size"`
-	Env            map[string]string `mapstructure:"env"`             // 注入容器的环境变量（API key 等）
+	Host           string  `mapstructure:"host"`             // Docker daemon socket (e.g. unix:///Users/xxx/.colima/default/docker.sock)
+	Image          string  `mapstructure:"image"`
+	Workdir        string  `mapstructure:"workdir"`
+	HostMount      string  `mapstructure:"host_mount"`
+	Network        string  `mapstructure:"network"`
+	Memory         string  `mapstructure:"memory"`
+	CPU            float64 `mapstructure:"cpu"`
+	CommandTimeout int     `mapstructure:"command_timeout"` // seconds
+	OutputMaxSize  int     `mapstructure:"output_max_size"`
 }
 
 // AgentConfig holds agent behavior settings.
@@ -177,4 +176,55 @@ func expandHome(path string) string {
 		return filepath.Join(home, path[1:])
 	}
 	return path
+}
+
+// LoadEnvFile 从 ~/.ai-agent/.env 文件加载环境变量。
+// 文件格式为每行 KEY=VALUE，支持 # 注释和空行。
+// 如果文件不存在，返回空列表（不报错）。
+func LoadEnvFile() ([]string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, nil
+	}
+
+	envPath := filepath.Join(home, ".ai-agent", ".env")
+	data, err := os.ReadFile(envPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("read .env file: %w", err)
+	}
+
+	var envList []string
+	lines := strings.Split(string(data), "\n")
+	for i, line := range lines {
+		line = strings.TrimSpace(line)
+
+		// 跳过空行和注释
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+
+		// 校验 KEY=VALUE 格式
+		eqIdx := strings.Index(line, "=")
+		if eqIdx <= 0 {
+			return nil, fmt.Errorf(".env 文件第 %d 行格式错误（应为 KEY=VALUE）: %s", i+1, line)
+		}
+
+		key := strings.TrimSpace(line[:eqIdx])
+		value := strings.TrimSpace(line[eqIdx+1:])
+
+		// 去除 value 两端的引号（支持 KEY="value" 或 KEY='value'）
+		if len(value) >= 2 {
+			if (value[0] == '"' && value[len(value)-1] == '"') ||
+				(value[0] == '\'' && value[len(value)-1] == '\'') {
+				value = value[1 : len(value)-1]
+			}
+		}
+
+		envList = append(envList, fmt.Sprintf("%s=%s", key, value))
+	}
+
+	return envList, nil
 }
