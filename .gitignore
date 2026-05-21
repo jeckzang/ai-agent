@@ -10,3 +10,7 @@ ai-agent
 # OS
 .DS_Store
 Thumbs.db
+
+# 敏感信息
+.env
+*.env
