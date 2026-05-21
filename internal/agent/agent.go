@@ -84,8 +84,8 @@ func (a *Agent) SetEventHandler(handler EventHandler) {
 // Start creates the Docker container for the session. Must be called before Run.
 // Loads .env file and mounts skill directories into the container.
 func (a *Agent) Start(ctx context.Context) error {
-	// 加载 ~/.ai-agent/.env 环境变量
-	envVars, err := config.LoadEnvFile()
+	// 加载 .env 环境变量（路径来自配置，默认 ~/.ai-agent/.env）
+	envVars, err := config.LoadEnvFile(a.cfg.Docker.EnvFile)
 	if err != nil {
 		return fmt.Errorf("loading .env file: %w", err)
 	}

@@ -51,6 +51,7 @@ type DockerConfig struct {
 	CPU            float64 `mapstructure:"cpu"`
 	CommandTimeout int     `mapstructure:"command_timeout"` // seconds
 	OutputMaxSize  int     `mapstructure:"output_max_size"`
+	EnvFile        string  `mapstructure:"env_file"`        // .env 文件路径（默认 ~/.ai-agent/.env）
 }
 
 // AgentConfig holds agent behavior settings.
@@ -122,6 +123,9 @@ func Load() (*Config, error) {
 	// Expand ~ in Skills.Dir
 	cfg.Skills.Dir = expandHome(cfg.Skills.Dir)
 
+	// Expand ~ in EnvFile
+	cfg.Docker.EnvFile = expandHome(cfg.Docker.EnvFile)
+
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
@@ -150,6 +154,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("docker.cpu", 1.0)
 	v.SetDefault("docker.command_timeout", 60)
 	v.SetDefault("docker.output_max_size", 10240)
+	v.SetDefault("docker.env_file", "~/.ai-agent/.env")
 
 	// Agent defaults
 	v.SetDefault("agent.max_steps", 20)
@@ -178,16 +183,14 @@ func expandHome(path string) string {
 	return path
 }
 
-// LoadEnvFile 从 ~/.ai-agent/.env 文件加载环境变量。
+// LoadEnvFile 从指定路径加载环境变量文件。
 // 文件格式为每行 KEY=VALUE，支持 # 注释和空行。
 // 如果文件不存在，返回空列表（不报错）。
-func LoadEnvFile() ([]string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
+func LoadEnvFile(envPath string) ([]string, error) {
+	if envPath == "" {
 		return nil, nil
 	}
 
-	envPath := filepath.Join(home, ".ai-agent", ".env")
 	data, err := os.ReadFile(envPath)
 	if err != nil {
 		if os.IsNotExist(err) {

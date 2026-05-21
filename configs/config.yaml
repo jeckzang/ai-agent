@@ -21,7 +21,7 @@ docker:
   cpu: 1.0
   command_timeout: 60
   output_max_size: 10240
-  # 环境变量请配置到 ~/.ai-agent/.env 文件中（KEY=VALUE 格式）
+  env_file: "~/.ai-agent/.env"  # 环境变量文件路径（KEY=VALUE 格式）
 
 agent:
   max_steps: 20
