@@ -18,7 +18,7 @@
 | 容器生命周期 | 与 CLI 会话一致：启动时创建，退出时销毁，多任务复用 |
 | 调试 | `--debug` 参数打印与大模型的交互过程，截断长度可配置 |
 | Skill | LLM 语义匹配选择 skill，body 注入 Executor prompt |
-| 环境变量 | 配置文件中定义，容器创建时注入 |
+| 环境变量 | 独立 .env 文件管理（~/.ai-agent/.env），路径可配置 |
 
 ## 架构
 
@@ -235,7 +235,7 @@ keywords:           # 可选：辅助匹配的触发词
 ### 容器创建
 
 - 挂载 skill 目录到 `/workspace/skills/<name>/`（只读）
-- 注入配置文件中定义的环境变量（`docker.env`）
+- 从 `.env` 文件加载环境变量并注入容器
 - 支持额外 bind mounts
 
 ### Docker 配置
@@ -251,7 +251,29 @@ keywords:           # 可选：辅助匹配的触发词
 | cpu | `1.0` | CPU 限制 |
 | command_timeout | 60s | 单条命令超时 |
 | output_max_size | 10240 字节 | stdout/stderr 截断大小 |
-| env | （空 map） | 注入容器的环境变量（API key 等） |
+| env_file | `~/.ai-agent/.env` | 环境变量文件路径（可自定义） |
+
+### 环境变量（.env 文件）
+
+环境变量通过独立的 `.env` 文件管理（不放在 config.yaml 中，避免 YAML 解析大小写问题和敏感信息泄露）：
+
+**文件位置：** 默认 `~/.ai-agent/.env`，可通过 `docker.env_file` 配置自定义路径。
+
+**格式：**
+```bash
+# 注释行
+KEY=VALUE
+EASTMONEY_APIKEY=your-api-key
+BROWSERBASE_API_KEY=xxx
+HTTP_PROXY=http://proxy:8080
+```
+
+- 标准 dotenv 格式（`KEY=VALUE`），每行一个
+- `#` 开头为注释，空行跳过
+- 支持引号包裹 value：`KEY="value with spaces"`
+- 文件不存在则跳过（不报错）
+- 格式错误时报错并提示具体行号
+- `.env` 文件已在 `.gitignore` 中，不会被误提交
 
 ### 自定义镜像
 
@@ -331,9 +353,7 @@ docker:
   cpu: 1.0
   command_timeout: 60
   output_max_size: 10240
-  env:
-    EASTMONEY_APIKEY: "your-key"
-    # BROWSERBASE_API_KEY: "xxx"
+  env_file: "~/.ai-agent/.env"
 
 agent:
   max_steps: 20
