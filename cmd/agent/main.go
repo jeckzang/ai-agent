@@ -238,6 +238,9 @@ func handleSlashCommand(input string, ag *agent.Agent) {
 		printSkillList(ag)
 	case strings.HasPrefix(cmd, "skill ") || strings.HasPrefix(cmd, "技能 "):
 		handleSkillSubcommand(cmd, ag)
+	case cmd == "清理" || cmd == "clear":
+		ag.Clear()
+		stepColor.Println("✓ 已清理任务上下文，可以开始新任务。")
 	default:
 		errorColor.Printf("未知命令: /%s\n", cmd)
 		printHelp()
@@ -250,6 +253,7 @@ func printHelp() {
 	fmt.Println("  /skill 或 /技能             — 列出所有技能及激活状态")
 	fmt.Println("  /skill 激活 <name>          — 手动激活指定技能")
 	fmt.Println("  /skill 停用 <name>          — 手动停用指定技能")
+	fmt.Println("  /清理 或 /clear              — 清理任务上下文，重新开始")
 	fmt.Println("  /帮助 或 /help              — 显示此帮助信息")
 	fmt.Println("  /退出 或 /quit              — 退出程序")
 	fmt.Println()
