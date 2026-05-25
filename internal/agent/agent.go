@@ -403,6 +403,13 @@ func (a *Agent) IsInterrupted() bool {
 	return a.interrupted
 }
 
+// Clear resets in-memory working state for starting a fresh task.
+func (a *Agent) Clear() {
+	a.lastState = nil
+	a.interrupted = false
+	a.skillMgr.DeactivateAutoMatched()
+}
+
 // Continue takes user's follow-up instruction after an interruption,
 // sends it along with the current task state to LLM for decision:
 // either continue the previous task or replan.
