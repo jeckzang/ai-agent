@@ -15,6 +15,11 @@ type SkillsConfig struct {
 	AutoMatch bool   `mapstructure:"auto_match"`
 }
 
+// AgentsConfig holds multi-agent system settings.
+type AgentsConfig struct {
+	Dir string `mapstructure:"dir"`
+}
+
 // Config is the top-level configuration struct.
 type Config struct {
 	LLM     LLMConfig     `mapstructure:"llm"`
@@ -22,6 +27,7 @@ type Config struct {
 	Agent   AgentConfig   `mapstructure:"agent"`
 	Storage StorageConfig `mapstructure:"storage"`
 	Skills  SkillsConfig  `mapstructure:"skills"`
+	Agents  AgentsConfig  `mapstructure:"agents"`
 }
 
 // LLMConfig holds LLM provider settings.
@@ -123,6 +129,9 @@ func Load() (*Config, error) {
 	// Expand ~ in Skills.Dir
 	cfg.Skills.Dir = expandHome(cfg.Skills.Dir)
 
+	// Expand ~ in Agents.Dir
+	cfg.Agents.Dir = expandHome(cfg.Agents.Dir)
+
 	// Expand ~ in EnvFile
 	cfg.Docker.EnvFile = expandHome(cfg.Docker.EnvFile)
 
@@ -169,6 +178,9 @@ func setDefaults(v *viper.Viper) {
 	// Skills defaults
 	v.SetDefault("skills.dir", "~/.ai-agent/skills")
 	v.SetDefault("skills.auto_match", true)
+
+	// Agents defaults
+	v.SetDefault("agents.dir", "~/.ai-agent/agents")
 }
 
 // expandHome replaces a leading ~ with the user's home directory.
