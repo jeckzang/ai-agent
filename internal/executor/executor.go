@@ -196,6 +196,27 @@ func (e *Executor) ExecuteStep(ctx context.Context, state *memory.WorkingState) 
 	return "步骤执行超过最大迭代次数", false, nil
 }
 
+// ExecuteStepWithAgent executes a step using the specified agent's prompt as system context.
+// When agentPrompt is non-empty, it replaces the default skill prompt.
+// When provider is non-nil, it overrides the executor's default provider for this step.
+func (e *Executor) ExecuteStepWithAgent(ctx context.Context, state *memory.WorkingState, agentPrompt string, provider llm.Provider) (string, bool, error) {
+	// Swap provider temporarily if agent specifies one
+	origProvider := e.provider
+	if provider != nil {
+		e.provider = provider
+	}
+	defer func() { e.provider = origProvider }()
+
+	// Swap skill prompt temporarily
+	origSkillPrompt := e.skillPrompt
+	if agentPrompt != "" {
+		e.skillPrompt = agentPrompt
+	}
+	defer func() { e.skillPrompt = origSkillPrompt }()
+
+	return e.ExecuteStep(ctx, state)
+}
+
 func (e *Executor) GetConversation() *memory.Conversation {
 	return e.conversation
 }
