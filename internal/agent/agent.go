@@ -15,6 +15,7 @@ import (
 	"github.com/zhangzhen/ai-agent/internal/executor"
 	"github.com/zhangzhen/ai-agent/internal/llm"
 	"github.com/zhangzhen/ai-agent/internal/memory"
+	"github.com/zhangzhen/ai-agent/internal/multi"
 	"github.com/zhangzhen/ai-agent/internal/planner"
 	"github.com/zhangzhen/ai-agent/internal/skill"
 	"github.com/zhangzhen/ai-agent/internal/tool"
@@ -34,6 +35,7 @@ const (
 	EventReplan
 	EventTaskDone
 	EventTaskFailed
+	EventAgentSelected
 )
 
 // Event represents an event emitted during agent execution.
@@ -58,6 +60,8 @@ type Agent struct {
 	containerID string               // 容器在 Start 时创建，整个会话复用
 	lastState   *memory.WorkingState // 最近一次任务的工作记忆
 	skillMgr    *skill.SkillManager
+	agentMgr    *multi.AgentManager
+	router      *multi.Router
 	interrupted bool                 // 上次任务是否被中断
 }
 
@@ -65,7 +69,12 @@ type Agent struct {
 var ErrTaskInterrupted = errors.New("task interrupted by user")
 
 // New creates a new Agent instance with the given dependencies.
-func New(cfg *config.Config, provider llm.Provider, runtime *docker.Runtime, store *memory.Store, skillMgr *skill.SkillManager) *Agent {
+func New(cfg *config.Config, provider llm.Provider, runtime *docker.Runtime, store *memory.Store, skillMgr *skill.SkillManager, agentMgr *multi.AgentManager) *Agent {
+	var router *multi.Router
+	if agentMgr != nil && agentMgr.HasAgents() {
+		router = multi.NewRouter(provider, agentMgr.ListAgents())
+	}
+
 	return &Agent{
 		cfg:      cfg,
 		provider: provider,
@@ -73,6 +82,8 @@ func New(cfg *config.Config, provider llm.Provider, runtime *docker.Runtime, sto
 		store:    store,
 		planner:  planner.New(provider),
 		skillMgr: skillMgr,
+		agentMgr: agentMgr,
+		router:   router,
 	}
 }
 
@@ -239,8 +250,46 @@ func (a *Agent) executePlan(ctx context.Context, state *memory.WorkingState, too
 		// Create new executor per step
 		exec := executor.New(a.provider, tools, a.cfg.Agent.MaxStepIters, a.cfg.Agent.MaxConsecutiveErrors, skillPrompt)
 
+		// Route step to appropriate agent
+		var agentDef *multi.AgentDef
+		var err error
+		if a.router != nil {
+			agentDef, err = a.router.Route(ctx, step.Description)
+			if err != nil {
+				agentDef = nil
+			}
+			if agentDef != nil {
+				a.emit(Event{
+					Type:    EventAgentSelected,
+					Message: fmt.Sprintf("已选择 Agent: %s", agentDef.Name),
+					Data:    agentDef,
+				})
+			}
+		}
+
 		// Execute step
-		result, success, err := exec.ExecuteStep(ctx, state)
+		var result string
+		var success bool
+		if agentDef != nil {
+			var agentProvider llm.Provider
+			if agentDef.LLM.HasCustomLLM() {
+				providerName := agentDef.LLM.Provider
+				if providerName == "" {
+					providerName = a.cfg.LLM.DefaultProvider
+				}
+				providerCfg := a.cfg.LLM.Providers[providerName]
+				if agentDef.LLM.Model != "" {
+					providerCfg.Model = agentDef.LLM.Model
+				}
+				if agentDef.LLM.Temperature > 0 {
+					providerCfg.Temperature = agentDef.LLM.Temperature
+				}
+				agentProvider, _ = llm.NewProvider(providerName, providerCfg)
+			}
+			result, success, err = exec.ExecuteStepWithAgent(ctx, state, agentDef.Prompt, agentProvider)
+		} else {
+			result, success, err = exec.ExecuteStep(ctx, state)
+		}
 		if err != nil {
 			// 中断检测
 			if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
@@ -396,6 +445,11 @@ func (a *Agent) GetStore() *memory.Store {
 // GetSkillManager returns the skill manager (for slash commands).
 func (a *Agent) GetSkillManager() *skill.SkillManager {
 	return a.skillMgr
+}
+
+// GetAgentManager returns the agent manager (for slash commands).
+func (a *Agent) GetAgentManager() *multi.AgentManager {
+	return a.agentMgr
 }
 
 // IsInterrupted returns whether the last task was interrupted by user.
