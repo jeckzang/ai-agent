@@ -20,6 +20,7 @@ import (
 	"github.com/zhangzhen/ai-agent/internal/llm"
 	_ "github.com/zhangzhen/ai-agent/internal/llm/ollama" // register ollama provider
 	"github.com/zhangzhen/ai-agent/internal/memory"
+	"github.com/zhangzhen/ai-agent/internal/multi"
 	"github.com/zhangzhen/ai-agent/internal/skill"
 )
 
@@ -88,13 +89,20 @@ func main() {
 		os.Exit(1)
 	}
 
-	// 6. Create Agent
-	ag := agent.New(cfg, provider, runtime, store, skillMgr)
+	// 6. Init AgentManager
+	agentMgr, err := multi.NewAgentManager(cfg.Agents.Dir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "初始化 Agent 管理器失败: %v\n", err)
+		os.Exit(1)
+	}
 
-	// 6. Set event handler
+	// 7. Create Agent
+	ag := agent.New(cfg, provider, runtime, store, skillMgr, agentMgr)
+
+	// 7. Set event handler
 	ag.SetEventHandler(createEventHandler())
 
-	// 7. Print welcome
+	// 8. Print welcome
 	titleColor.Println("AI Agent v0.1.0")
 	infoColor.Printf("Model: %s/%s | Docker: %s\n", providerName, providerCfg.Model, cfg.Docker.Image)
 	if debugMode {
@@ -104,8 +112,12 @@ func main() {
 	if len(skills) > 0 {
 		infoColor.Printf("已加载 %d 个技能\n", len(skills))
 	}
+	agents := agentMgr.ListAgents()
+	if len(agents) > 0 {
+		infoColor.Printf("已加载 %d 个专家 Agent\n", len(agents))
+	}
 
-	// 8. Start agent (create Docker container for the session)
+	// 9. Start agent (create Docker container for the session)
 	infoColor.Print("正在启动执行环境...")
 	if err := ag.Start(context.Background()); err != nil {
 		fmt.Fprintf(os.Stderr, "\n初始化容器失败: %v\n", err)
@@ -114,7 +126,7 @@ func main() {
 	defer ag.Stop()
 	infoColor.Println(" ✓")
 
-	// 9. Set up context with cancel + signal handling
+	// 10. Set up context with cancel + signal handling
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -144,7 +156,7 @@ func main() {
 		}
 	}()
 
-	// 10. Create readline instance
+	// 11. Create readline instance
 	home, _ := os.UserHomeDir()
 	historyFile := filepath.Join(home, ".ai-agent", "history")
 
@@ -158,7 +170,7 @@ func main() {
 	}
 	defer rl.Close()
 
-	// 11. Interactive loop
+	// 12. Interactive loop
 	for {
 		line, err := rl.Readline()
 		if err != nil {
@@ -241,6 +253,8 @@ func handleSlashCommand(input string, ag *agent.Agent) {
 	case cmd == "清理" || cmd == "clear":
 		ag.Clear()
 		stepColor.Println("✓ 已清理任务上下文，可以开始新任务。")
+	case cmd == "agents" || cmd == "专家":
+		printAgentList(ag)
 	default:
 		errorColor.Printf("未知命令: /%s\n", cmd)
 		printHelp()
@@ -254,6 +268,7 @@ func printHelp() {
 	fmt.Println("  /skill 激活 <name>          — 手动激活指定技能")
 	fmt.Println("  /skill 停用 <name>          — 手动停用指定技能")
 	fmt.Println("  /清理 或 /clear              — 清理任务上下文，重新开始")
+	fmt.Println("  /agents 或 /专家             — 列出所有专家 Agent")
 	fmt.Println("  /帮助 或 /help              — 显示此帮助信息")
 	fmt.Println("  /退出 或 /quit              — 退出程序")
 	fmt.Println()
@@ -275,6 +290,28 @@ func printSkillList(ag *agent.Agent) {
 	}
 	fmt.Println()
 	infoColor.Println("使用 /skill 激活 <name> 或 /skill 停用 <name> 管理技能")
+}
+
+func printAgentList(ag *agent.Agent) {
+	mgr := ag.GetAgentManager()
+	if mgr == nil || !mgr.HasAgents() {
+		infoColor.Println("暂无已加载的专家 Agent。请在 agents 目录中添加 Agent 文件夹。")
+		return
+	}
+	titleColor.Println("已加载的专家 Agent：")
+	for _, a := range mgr.ListAgents() {
+		llmInfo := "默认"
+		if a.LLM.HasCustomLLM() {
+			if a.LLM.Model != "" {
+				llmInfo = a.LLM.Model
+			}
+			if a.LLM.Provider != "" {
+				llmInfo = a.LLM.Provider + "/" + llmInfo
+			}
+		}
+		fmt.Printf("  %-12s — %s [%s]\n", a.Name, a.Description, llmInfo)
+	}
+	fmt.Println()
 }
 
 func handleSkillSubcommand(cmd string, ag *agent.Agent) {
@@ -338,6 +375,8 @@ func createEventHandler() agent.EventHandler {
 			toolColor.Printf("🔄 %s\n", event.Message)
 		case agent.EventTaskFailed:
 			errorColor.Printf("❌ %s\n", event.Message)
+		case agent.EventAgentSelected:
+			toolColor.Printf("  🤖 %s\n", event.Message)
 		}
 	}
 }
