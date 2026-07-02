@@ -145,13 +145,20 @@ func Load() (*Config, error) {
 // setDefaults sets all default configuration values.
 func setDefaults(v *viper.Viper) {
 	// LLM defaults (Ollama)
-	v.SetDefault("llm.default_provider", "ollama")
+	v.SetDefault("llm.default_provider", "openai")
 	v.SetDefault("llm.providers.ollama.base_url", "http://localhost:11434")
 	v.SetDefault("llm.providers.ollama.model", "qwen2.5:14b")
 	v.SetDefault("llm.providers.ollama.temperature", 0.7)
 	v.SetDefault("llm.providers.ollama.max_tokens", 4096)
 	v.SetDefault("llm.providers.ollama.api_key", "")
 	v.SetDefault("llm.providers.ollama.think", false)
+
+	// OpenAI-compatible provider defaults (cc-switch on 127.0.0.1:15721)
+	v.SetDefault("llm.providers.openai.base_url", "http://127.0.0.1:15721/v1")
+	v.SetDefault("llm.providers.openai.model", "claude-sonnet-4.6")
+	v.SetDefault("llm.providers.openai.temperature", 0.7)
+	v.SetDefault("llm.providers.openai.max_tokens", 4096)
+	v.SetDefault("llm.providers.openai.api_key", "")
 
 	// Docker defaults
 	v.SetDefault("docker.host", "")

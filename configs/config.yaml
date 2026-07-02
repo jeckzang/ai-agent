@@ -1,7 +1,7 @@
 # AI Agent Default Configuration
 
 llm:
-  default_provider: ollama
+  default_provider: openai
   providers:
     ollama:
       base_url: "http://localhost:11434"
@@ -10,6 +10,13 @@ llm:
       max_tokens: 4096
       api_key: ""
       think: false              # 是否启用 thinking 模式（qwen3 等模型支持）
+    openai:
+      # OpenAI Chat Completions 兼容端点，可指向 cc-switch / LiteLLM / vLLM 等
+      base_url: "http://127.0.0.1:15721/v1"
+      model: "claude-sonnet-4.6"   # 可选: claude-sonnet-4.6-1m / claude-opus-4.8 / claude-opus-4.8-1m / claude-opus-4.7 等
+      temperature: 0.7
+      max_tokens: 4096
+      api_key: ""                  # cc-switch 通常无需 key；上游 OpenAI 需填
 
 docker:
   host: ""                # Docker socket 地址，留空则自动检测（支持 Colima/Rancher/Podman）

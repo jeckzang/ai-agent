@@ -19,6 +19,7 @@ import (
 	"github.com/zhangzhen/ai-agent/internal/docker"
 	"github.com/zhangzhen/ai-agent/internal/llm"
 	_ "github.com/zhangzhen/ai-agent/internal/llm/ollama" // register ollama provider
+	_ "github.com/zhangzhen/ai-agent/internal/llm/openai" // register openai-compatible provider (cc-switch, etc.)
 	"github.com/zhangzhen/ai-agent/internal/memory"
 	"github.com/zhangzhen/ai-agent/internal/multi"
 	"github.com/zhangzhen/ai-agent/internal/skill"
